@@ -162,7 +162,8 @@ const GRACE_SEC = 45;          // 1등이 들어오면 남은 사람은 최대 4
 // ==PHYS-START==
 // 물리 + 맵 만들기. 단위: 1 = 한 칸, 시간 = 초, y는 위쪽이 +
 // 그린 모양(점들)이 몸통 가운데를 축으로 시계 방향으로 계속 돌고, 땅에 닿은 점의 마찰로 앞으로 나가요.
-const PH = { G: 30, MU: 1.15, DT: 1 / 120, BR: 0.32, PR: 0.07, VMAX: 16, BK: 4, PADU: 2 };
+// 땅은 0.5칸마다 높이를 적어 둔 "곡선"(h 배열)이고, NaN 이면 구멍이에요. 상자·굴 천장·떠 있는 섬은 네모(rects)예요.
+const PH = { G: 30, MU: 1.15, DT: 1 / 120, BR: 0.32, PR: 0.07, VMAX: 16, BK: 4, PADU: 2, DX: 0.5 };
 function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const EMPTY = [];
 function buildIndex(L) {
@@ -170,6 +171,14 @@ function buildIndex(L) {
   for (const o of L.rects) for (let b = Math.floor((o.x0 - 0.6) / PH.BK); b <= Math.floor((o.x1 + 0.6) / PH.BK); b++) { let a = L.idx.get(b); if (!a) L.idx.set(b, (a = [])); a.push(o); }
 }
 const near = (L, x) => L.idx.get(Math.floor(x / PH.BK)) || EMPTY;
+// 땅 높이 (구멍이면 null)
+function hAt(L, x) {
+  const f = (x - L.hx0) / PH.DX, i = Math.floor(f);
+  if (i < 0 || i + 1 >= L.h.length) return null;
+  const a = L.h[i], b = L.h[i + 1];
+  if (a !== a || b !== b) return null;
+  return a + (b - a) * (f - i);
+}
 // 모양 정보: R = 가장 먼 점까지 거리, w = 도는 속도. 작을수록 평지에서 조금 더 빠르게(대신 장애물에 약함)
 function shapeInfo(pts) {
   let R = 0; for (let i = 0; i < pts.length; i += 2) R = Math.max(R, Math.hypot(pts[i], pts[i + 1]));
@@ -179,8 +188,20 @@ function shapeInfo(pts) {
 }
 function circleShape(r, n) { const p = []; for (let i = 0; i <= n; i++) { const a = (i / n) * Math.PI * 2; p.push(Math.round(Math.cos(a) * r * 20) / 20, Math.round(Math.sin(a) * r * 20) / 20); } return shapeInfo(p); }
 function newCar(x, y, sh) { return { x, y, vx: 0, vy: 0, a: 0, pts: sh.pts, w: sh.w, R: sh.R, ground: false }; }
-// 점 하나(몸통 중심에서 rx,ry 만큼 떨어진 곳)가 블록에 박혔으면 밀어내고, 마찰로 속도를 바꿈
-function contact(P, L, rx, ry, rad, spin) {
+// 닿은 점을 밀어내고(nx,ny 방향으로 pen 만큼), 마찰로 속도를 바꿈
+function hit(P, rx, ry, nx, ny, pen, spin) {
+  P.x += nx * pen; P.y += ny * pen;
+  const w = spin ? P.w : 0;
+  let vrx = P.vx + w * ry, vry = P.vy - w * rx;          // 닿은 점이 실제로 움직이는 속도
+  const vn = vrx * nx + vry * ny;
+  if (vn < 0) {
+    const jn = -vn; P.vx += nx * jn; P.vy += ny * jn; vrx += nx * jn; vry += ny * jn;
+    const tx = -ny, ty = nx, vt = vrx * tx + vry * ty, lim = PH.MU * jn;
+    const jt = Math.max(-lim, Math.min(lim, -vt)); P.vx += tx * jt; P.vy += ty * jt;
+  }
+  if (ny > 0.5) P.ground = true;
+}
+function contactRects(P, L, rx, ry, rad, spin) {
   const px = P.x + rx, py = P.y + ry;
   for (const o of near(L, px)) {
     if (px <= o.x0 - rad || px >= o.x1 + rad || py <= o.y0 - rad || py >= o.y1 + rad) continue;
@@ -189,18 +210,23 @@ function contact(P, L, rx, ry, rad, spin) {
     if (dl < pen) { pen = dl; nx = -1; ny = 0; }
     if (dr < pen) { pen = dr; nx = 1; ny = 0; }
     if (dd < pen) { pen = dd; nx = 0; ny = -1; }
-    P.x += nx * pen; P.y += ny * pen;
-    const w = spin ? P.w : 0;
-    let vrx = P.vx + w * ry, vry = P.vy - w * rx;          // 닿은 점이 실제로 움직이는 속도
-    const vn = vrx * nx + vry * ny;
-    if (vn < 0) {
-      const jn = -vn; P.vx += nx * jn; P.vy += ny * jn; vrx += nx * jn; vry += ny * jn;
-      const tx = -ny, ty = nx, vt = vrx * tx + vry * ty, lim = PH.MU * jn;
-      const jt = Math.max(-lim, Math.min(lim, -vt)); P.vx += tx * jt; P.vy += ty * jt;
-    }
-    if (ny > 0.5) P.ground = true;
+    hit(P, rx, ry, nx, ny, pen, spin);
     return;
   }
+}
+function contactGround(P, L, rx, ry, rad, spin) {
+  const px = P.x + rx, py = P.y + ry, f = (px - L.hx0) / PH.DX, i = Math.floor(f);
+  if (i < 0 || i + 1 >= L.h.length) return;
+  const a = L.h[i], b = L.h[i + 1];
+  if (a !== a || b !== b) return;
+  const h = a + (b - a) * (f - i), depth = h + rad - py;
+  if (depth <= 0) return;
+  const s = (b - a) / PH.DX, nl = Math.hypot(s, 1);
+  let nx = -s / nl, ny = 1 / nl, pen = depth * ny;        // 비탈면에 수직으로 밀어내기
+  const xl = L.hx0 + i * PH.DX, xr = xl + PH.DX;           // 구멍 가장자리 옆면
+  if (i > 0 && L.h[i - 1] !== L.h[i - 1]) { const d = px - xl + rad; if (d < pen) { pen = d; nx = -1; ny = 0; } }
+  if (i + 2 < L.h.length && L.h[i + 2] !== L.h[i + 2]) { const d = xr - px + rad; if (d < pen) { pen = d; nx = 1; ny = 0; } }
+  hit(P, rx, ry, nx, ny, pen, spin);
 }
 // 1/120초 한 번 움직이기. 결과: 0 = 계속, 1 = 물에 빠짐, 2 = 결승
 function pStep(P, L) {
@@ -210,12 +236,18 @@ function pStep(P, L) {
   P.x += P.vx * PH.DT; P.y += P.vy * PH.DT;
   P.a -= P.w * PH.DT; if (P.a < -Math.PI * 2) P.a += Math.PI * 2;
   const c = Math.cos(P.a), s = Math.sin(P.a), pts = P.pts;
-  for (let i = 0; i < pts.length; i += 2) contact(P, L, pts[i] * c - pts[i + 1] * s, pts[i] * s + pts[i + 1] * c, PH.PR, true);
-  contact(P, L, 0, 0, PH.BR, false);
-  if (P.y < -4) return 1;
+  for (let i = 0; i < pts.length; i += 2) {
+    const rx = pts[i] * c - pts[i + 1] * s, ry = pts[i] * s + pts[i + 1] * c;
+    contactGround(P, L, rx, ry, PH.PR, true); contactRects(P, L, rx, ry, PH.PR, true);
+  }
+  contactGround(P, L, 0, 0, PH.BR, false); contactRects(P, L, 0, 0, PH.BR, false);
+  if (P.y < L.water) return 1;
   return P.x >= L.end ? 2 : 0;
 }
-function insideAny(L, px, py, m) { for (const o of near(L, px)) if (px > o.x0 + m && px < o.x1 - m && py > o.y0 + m && py < o.y1 - m) return true; return false; }
+function insideAny(L, px, py, m) {
+  for (const o of near(L, px)) if (px > o.x0 + m && px < o.x1 - m && py > o.y0 + m && py < o.y1 - m) return true;
+  const h = hAt(L, px); return h !== null && py < h - m;
+}
 function overlaps(L, x, y, pts, a) {
   if (insideAny(L, x, y, -0.25)) return true;
   const c = Math.cos(a), s = Math.sin(a);
@@ -228,63 +260,97 @@ function tryFit(P, L, sh) {
   return null;
 }
 
-// 난이도별 설정
+// 난이도별 설정 (hill = 언덕 높이, steep = 언덕 길이÷높이: 작을수록 가파름)
 const DIFFS = [
-  { wall: [1.0, 1.7], pit: [1.2, 2.0], tun: 2.7, step: [0.4, 0.8], w: { flat: 2, up: 3, down: 2, wall: 3, pit: 3, tunnel: 2, bumps: 2, stones: 1 } },
-  { wall: [1.4, 2.3], pit: [1.6, 2.7], tun: 2.3, step: [0.5, 1.1], w: { flat: 1, up: 3, down: 2, wall: 3, pit: 3, tunnel: 3, bumps: 2, stones: 2 } },
-  { wall: [1.9, 2.8], pit: [2.1, 3.2], tun: 2.0, step: [0.7, 1.4], w: { flat: 1, up: 3, down: 2, wall: 3, pit: 3, tunnel: 3, bumps: 2, stones: 3 } },
+  { roll: [0.3, 0.7], hill: [1.5, 2.6], steep: [4.8, 6.5], wall: [1.0, 1.7], pit: [1.2, 2.0], tun: 2.7, bump: 0.3, w: { roll: 3, hill: 3, climb: 2, descend: 2, cliff: 2, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 2, islands: 1 } },
+  { roll: [0.5, 1.1], hill: [2.0, 3.6], steep: [3.5, 5.0], wall: [1.4, 2.3], pit: [1.6, 2.7], tun: 2.3, bump: 0.4, w: { roll: 3, hill: 3, climb: 2, descend: 2, cliff: 3, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 2 } },
+  { roll: [0.7, 1.5], hill: [2.5, 4.5], steep: [2.7, 3.8], wall: [1.9, 2.8], pit: [2.1, 3.2], tun: 2.0, bump: 0.5, w: { roll: 2, hill: 3, climb: 2, descend: 2, cliff: 3, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 3 } },
 ];
-const LENS = [220, 380, 560];
+const LENS = [230, 400, 580];
+const HMIN = 0.4, HMAX = 11;
 function pickType(w, rng, prev) {
   let tot = 0; const list = [];
   for (const k in w) { const v = k === prev ? 0 : w[k]; if (v > 0) { list.push([k, v]); tot += v; } }
-  let r = rng() * tot; for (const [k, v] of list) { r -= v; if (r < 0) return k; } return "flat";
+  let r = rng() * tot; for (const [k, v] of list) { r -= v; if (r < 0) return k; } return "roll";
 }
+const smooth = (t) => t * t * (3 - 2 * t);
 function genLevel(seed, di, li) {
   const rng = mulberry32(seed), D = DIFFS[di];
   const rf = (a, b) => a + rng() * (b - a), ri = (a, b) => a + Math.floor(rng() * (b - a + 1));
-  const L = { rects: [], cps: [], signs: [], start: 2, end: 0 };
-  const floor = (x0, x1, h) => L.rects.push({ x0, x1, y0: -12, y1: h, k: "g" });
-  let x = 14, gl = 0, prev = "";
-  floor(-14, 14, 0);
-  while (x < LENS[li]) {
+  const L = { rects: [], cps: [], signs: [], start: 2, end: 0, hx0: -16, h: [], water: -3 };
+  const H = L.h;
+  let gh = 1;
+  const xNow = () => L.hx0 + (H.length - 1) * PH.DX;
+  const add = (len, fn) => {                       // len 칸 동안 fn(진행 0~1, 시작높이)로 땅 높이 적기
+    const n = Math.max(1, Math.round(len / PH.DX)), g0 = gh;
+    for (let k = 1; k <= n; k++) H.push(Math.round(Math.max(HMIN, Math.min(HMAX, fn(k / n, g0))) * 100) / 100);
+    gh = H[H.length - 1];
+  };
+  const flat = (len) => add(len, (t, g) => g);
+  const hole = (len) => { const n = Math.max(1, Math.round(len / PH.DX)); for (let k = 0; k < n; k++) H.push(NaN); };
+  const land = (len) => { H.push(gh); flat(len); };
+  const sign = (t) => L.signs.push({ x: xNow() + 1.4, t });
+  H.push(gh); flat(16 + 14);
+  // 테마 순서도 판마다 랜덤 (짧은 맵은 2개, 아니면 3~4개)
+  const th = [0, 1, 2, 3]; for (let i = 3; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [th[i], th[j]] = [th[j], th[i]]; }
+  L.themes = th.slice(0, li === 0 ? 2 : ri(3, 4));
+  let prev = "";
+  while (xNow() < LENS[li]) {
     let type = pickType(D.w, rng, prev);
-    if (type === "down" && gl < 0.5) type = "up";
-    if (type === "up" && gl > 6) type = "down";
+    if (type === "descend" && gh < 2) type = "climb";
+    if (type === "climb" && gh > HMAX - 4) type = "descend";
+    if (type === "cliff" && gh > HMAX - 3.5) type = "drop";
+    if (type === "drop" && gh < 2) type = "roll";
     prev = type;
-    L.cps.push({ x: x + 1, y: gl });
-    if (type === "wall" || type === "pit" || type === "tunnel" || type === "stones") L.signs.push({ x: x + 1.6, y: gl, t: type });
-    if (type === "flat") { const w = ri(6, 10); floor(x, x + w, gl); x += w; }
-    else if (type === "up" || type === "down") {
-      const n = ri(2, 4);
-      for (let i = 0; i < n; i++) {
-        const sw = rf(3, 5); floor(x, x + sw, gl); x += sw;
-        gl = type === "up" ? Math.min(7, gl + rf(D.step[0], D.step[1])) : Math.max(0, gl - rf(D.step[0], D.step[1]));
-        gl = Math.round(gl * 20) / 20;
-      }
-      floor(x, x + 5, gl); x += 5;
-    } else if (type === "wall") {
-      const bw = rf(1.2, 2.6), H = rf(D.wall[0], D.wall[1]);
-      floor(x, x + bw + 10, gl); L.rects.push({ x0: x + 5, x1: x + 5 + bw, y0: gl - 0.5, y1: gl + H, k: "b" }); x += bw + 10;
+    L.cps.push({ x: xNow() + 1 });
+    if (type === "roll") {
+      const m = ri(2, 4), A = rf(D.roll[0], D.roll[1]), dir = gh - A < HMIN + 0.3 || rng() < 0.6 ? 1 : -1;
+      add(m * rf(5, 8), (t, g) => g + dir * A * Math.sin(Math.PI * m * t) ** 2);
+    } else if (type === "hill") {
+      const Hh = Math.min(rf(D.hill[0], D.hill[1]), HMAX - gh - 0.5), len = Math.max(4, Hh * rf(D.steep[0], D.steep[1]));
+      if ((Hh * Math.PI) / len > 0.85) sign("hill");
+      flat(2); add(len, (t, g) => g + Hh * Math.sin(Math.PI * t) ** 2); flat(2);
+    } else if (type === "climb" || type === "descend") {
+      const Hh = type === "climb" ? Math.min(rf(1.5, 3.5), HMAX - gh - 0.5) : -Math.min(rf(1.5, 3.5), gh - HMIN - 0.3);
+      add(Math.abs(Hh) * rf(2.6, 4) + 2, (t, g) => g + Hh * smooth(t)); flat(3);
+    } else if (type === "cliff") {
+      const Hh = rf(D.wall[0], D.wall[1]);
+      sign("wall"); flat(5); add(0.5, (t, g) => g + Hh * t); flat(rf(4, 7));
+      add(Hh * rf(2.5, 4), (t, g) => g - Hh * smooth(t)); flat(2);
+    } else if (type === "drop") {
+      const Hh = Math.min(rf(1.5, 3), gh - HMIN - 0.3);
+      flat(4); add(0.5, (t, g) => g - Hh * t); flat(4);
+    } else if (type === "crate") {
+      sign("wall"); flat(5);
+      const x = xNow(), bw = rf(1.2, 2.4), Hh = rf(D.wall[0], D.wall[1]);
+      L.rects.push({ x0: x, x1: x + bw, y0: gh - 0.5, y1: gh + Hh, k: "b" });
+      flat(bw + 6);
     } else if (type === "pit") {
-      floor(x, x + 5, gl); x += 5; x += rf(D.pit[0], D.pit[1]); floor(x, x + 5, gl); x += 5;
-    } else if (type === "tunnel") {
-      const len = ri(10, 16);
-      floor(x, x + len + 8, gl); L.rects.push({ x0: x + 4, x1: x + 4 + len, y0: gl + D.tun, y1: gl + 40, k: "c" }); x += len + 8;
+      sign("pit"); flat(5); hole(rf(D.pit[0], D.pit[1])); land(5);
+    } else if (type === "ramp") {
+      sign("ramp"); flat(4);
+      const g0 = gh; add(5, (t, g) => g + 1.3 * t * t);
+      hole(rf(D.pit[0], D.pit[1])); gh = g0; land(6);
     } else if (type === "bumps") {
-      const w = ri(11, 15); floor(x, x + w, gl);
-      let bx = x + 2.5;
-      while (bx < x + w - 2.5) { const bw = rf(0.5, 1.1); L.rects.push({ x0: bx, x1: bx + bw, y0: gl - 0.3, y1: gl + rf(0.25, 0.6), k: "b" }); bx += bw + rf(1.8, 3.2); }
-      x += w;
-    } else if (type === "stones") {
-      floor(x, x + 5, gl); x += 5;
-      const n = ri(2, 3);
-      for (let i = 0; i < n; i++) { x += rf(D.pit[0] * 0.7, D.pit[1] * 0.75); const sw = rf(1.6, 2.6); L.rects.push({ x0: x, x1: x + sw, y0: gl - 1.2, y1: gl, k: "g" }); x += sw; }
-      x += rf(D.pit[0] * 0.7, D.pit[1] * 0.75); floor(x, x + 5, gl); x += 5;
+      const n = ri(4, 7), A = rf(0.2, D.bump), per = rf(1.4, 2.2);
+      add(per * n, (t, g) => g + A * Math.abs(Math.sin(Math.PI * n * t)));
+    } else if (type === "tunnel") {
+      sign("tunnel"); flat(4);
+      const x = xNow(), len = ri(10, 15), g0 = gh;
+      add(len, (t, g) => g + 0.3 * Math.sin(Math.PI * 2 * t));
+      L.rects.push({ x0: x, x1: x + len, y0: g0 + 0.3 + D.tun, y1: g0 + 45, k: "c" });
+      flat(4);
+    } else if (type === "islands") {
+      sign("stones"); flat(5);
+      const n = ri(2, 3); let x = xNow(), holeLen = 0;
+      for (let i = 0; i < n; i++) { const gap = rf(D.pit[0] * 0.7, D.pit[1] * 0.75), sw = rf(1.6, 2.6); L.rects.push({ x0: x + gap, x1: x + gap + sw, y0: gh - 1.2, y1: gh, k: "g" }); x += gap + sw; }
+      x += rf(D.pit[0] * 0.7, D.pit[1] * 0.75);
+      hole(x - xNow() - PH.DX); land(5);
     }
   }
-  floor(x, x + 40, gl);
-  L.end = x + 8; L.endY = gl;
+  L.end = xNow() + 8; L.endY = gh;
+  flat(40);
+  for (const c of L.cps) c.y = hAt(L, c.x) ?? gh;
   buildIndex(L);
   return L;
 }
@@ -296,7 +362,7 @@ const COLORS = [
 ];
 const COL_MAP = Object.fromEntries(COLORS.map((c) => [c.id, c.c]));
 const colOf = (id) => COL_MAP[id] || COLORS[0].c;
-const SIGN_TXT = { wall: "🧱 높은 벽! 다리를 길게", pit: "🌊 구멍! 크게 그려", tunnel: "🕳️ 낮은 굴! 작게 그려", stones: "🪨 징검다리! 크게" };
+const SIGN_TXT = { wall: "🧱 높은 벽! 다리를 길게", pit: "🌊 구멍! 크게 그려", tunnel: "🕳️ 낮은 굴! 작게 그려", stones: "🪨 징검다리! 크게", hill: "⛰️ 급경사! 별·막대로", ramp: "🚀 점프대! 빠르게 날아!" };
 
 // ===================== 작은 도구들 =====================
 const $ = (id) => document.getElementById(id);
@@ -461,11 +527,11 @@ function startGame(m) {
   parts.forEach((p, i) => {
     scores[p.id] = { name: p.name, col: COL_MAP[p.col] ? p.col : "red", best: level.start, d: 0, fin: false, time: null };
     if (m.scores && m.scores[p.id]) Object.assign(scores[p.id], m.scores[p.id]);
-    const sh = dec(p.sh) || circleShape(1, 24).pts, info = shapeInfo(sh);
-    if (p.id !== myId) others[p.id] = { x: level.start, y: info.R + 0.1, rx: level.start, ry: info.R + 0.1, a: 0, ra: 0, w: info.w, recv: performance.now(), alive: true, fin: scores[p.id].fin, name: p.name, col: scores[p.id].col, pts: sh };
+    const sh = dec(p.sh) || circleShape(1, 24).pts, info = shapeInfo(sh), y0 = hAt(level, level.start);
+    if (p.id !== myId) others[p.id] = { x: level.start, y: y0 + info.R + 0.1, rx: level.start, ry: y0 + info.R + 0.1, a: 0, ra: 0, w: info.w, recv: performance.now(), alive: true, fin: scores[p.id].fin, name: p.name, col: scores[p.id].col, pts: sh };
   });
   const mine = m.ago == null && parts.some((p) => p.id === myId);
-  me = mine ? { P: newCar(level.start, myShape.R + 0.1, myShape), alive: true, deadAt: 0, deaths: 0, fin: false, acc: 0, best: level.start, lastSend: 0, lastShape: 0, cpi: -1, ti: 0, chkX: level.start, chkT: 0, stuck: 0 } : null;
+  me = mine ? { P: newCar(level.start, hAt(level, level.start) + myShape.R + 0.1, myShape), alive: true, deadAt: 0, deaths: 0, fin: false, acc: 0, best: level.start, lastSend: 0, lastShape: 0, cpi: -1, ti: 0, chkX: level.start, chkT: 0, stuck: 0 } : null;
   $("result").classList.add("hidden");
   renderPlayers(); renderLobbyBar();
   if (me) sysMsg("곧 시작! 막히면 왼쪽 아래 칸에 새로 그려요 🖍️");
@@ -643,7 +709,7 @@ function die() {
   scores[myId].d = me.deaths;
 }
 function respawn() {
-  let cp = { x: level.start, y: 0 };
+  let cp = { x: level.start, y: hAt(level, level.start) };
   for (const c of level.cps) if (c.x <= me.deathX) cp = c;
   me.P = newCar(cp.x, cp.y + myShape.R + 0.4, myShape);
   const fit = tryFit(me.P, level, myShape); if (fit) { me.P.x = fit.x; me.P.y = fit.y; }
@@ -671,7 +737,7 @@ function updateMe(dt) {
   if (P.x > me.best) me.best = P.x;
   let ci = -1; level.cps.forEach((c, i) => { if (c.x <= P.x) ci = i; });
   if (ci > me.cpi) { if (me.cpi >= 0) particles.push({ txt: "🚩 체크!", x: level.cps[ci].x + 0.5, y: level.cps[ci].y + 2.5, vx: 0, vy: 1.5, life: 1, max: 1 }); me.cpi = ci; }
-  const ti = Math.floor(themeF(P.x)); if (ti > me.ti) { me.ti = ti; pushFeed(`${THEMES[ti].name} 도착!`); }
+  const ti = Math.floor(themeF(P.x)); if (ti > me.ti) { me.ti = ti; pushFeed(`${THEMES[level.themes[ti]].name} 도착!`); }
   // 3초 동안 거의 못 나가면 "모양 바꿔 봐" 안내
   if (P.x > me.chkX + 1.5) { me.chkX = P.x; me.chkT = performance.now(); me.stuck = 0; }
   else if (performance.now() - me.chkT > 3000) me.stuck = 1;
@@ -774,42 +840,42 @@ const THEMES = [
   { name: "❄️ 설원", sky: ["#748ffc", "#edf2ff"], far: "#bac8ff", mid: "#dbe4ff", top: "#ffffff", top2: "#a5d8ff", dirt: "#8fa3b8", dirt2: "#5c6f82", block: "ice", water: "#74c0fc", deco: ["pine", "pine", "snowman", "rock"] },
   { name: "🍭 사탕나라", sky: ["#f783ac", "#fff0f6"], far: "#e599f7", mid: "#fcc2d7", top: "#ffdeeb", top2: "#f06595", dirt: "#8a5a3c", dirt2: "#5e3820", block: "choco", water: "#f783ac", deco: ["lolly", "cane", "cupcake", "lolly"] },
 ];
-const themeFOf = (L, x) => Math.max(0, Math.min(3.999, ((x - L.start) / (L.end - L.start)) * 4));
+// 맵을 테마 개수만큼 나눠요. 테마 순서는 판마다 랜덤 (level.themes)
+const themeFOf = (L, x) => Math.max(0, Math.min(L.themes.length - 0.001, ((x - L.start) / (L.end - L.start)) * L.themes.length));
 const themeF = (x) => (level ? themeFOf(level, x) : 0);
-const themeAt = (x) => THEMES[Math.floor(themeF(x))];
+const themeIds = () => (level ? level.themes : [0]);
+const themeAt = (x) => THEMES[themeIds()[Math.floor(themeF(x))]];
 const hh = (n) => { const v = Math.sin(n * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };   // 위치로 정해지는 "가짜 랜덤"
 function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
 function mix(a, b, k) { const A = hexRgb(a), C = hexRgb(b); return `rgb(${A.map((v, i) => Math.round(v + (C[i] - v) * k)).join(",")})`; }
 // 테마 경계 근처에서는 하늘·산 색이 부드럽게 섞이도록
 function themeBlend(x) {
-  const f = themeF(x), i = Math.floor(f), fr = f - i, A = THEMES[i], N = THEMES[Math.min(3, i + 1)];
-  const k = i < 3 && fr > 0.93 ? (fr - 0.93) / 0.07 : 0;
-  return { i: k > 0.5 ? i + 1 : i, far: mix(A.far, N.far, k), mid: mix(A.mid, N.mid, k), water: mix(A.water, N.water, k), sky: [mix(A.sky[0], N.sky[0], k), mix(A.sky[1], N.sky[1], k)] };
+  const ids = themeIds(), n = ids.length, f = themeF(x), i = Math.floor(f), fr = f - i, A = THEMES[ids[i]], N = THEMES[ids[Math.min(n - 1, i + 1)]];
+  const k = i < n - 1 && fr > 0.93 ? (fr - 0.93) / 0.07 : 0;
+  return { i: k > 0.5 ? ids[i + 1] : ids[i], far: mix(A.far, N.far, k), mid: mix(A.mid, N.mid, k), water: mix(A.water, N.water, k), sky: [mix(A.sky[0], N.sky[0], k), mix(A.sky[1], N.sky[1], k)] };
 }
-function groundTop(L, x) { let y = null; for (const o of near(L, x)) if (o.k === "g" && x >= o.x0 && x <= o.x1) y = Math.max(y == null ? -99 : y, o.y1); return y; }
 // 장식(나무·선인장·눈사람…)과 테마 표지판 만들기. 맵 씨앗으로 정해져서 모두에게 똑같이 보여요
 function genDeco(L, sd) {
   const rng = mulberry32((sd ^ 0x9e3779b9) >>> 0), deco = [];
   const hard = L.rects.filter((o) => o.k === "b" || o.k === "c");
-  const blocked = (x) => hard.some((o) => x > o.x0 - 1.3 && x < o.x1 + 1.3) || L.cps.some((c) => Math.abs(c.x - x) < 0.7) || L.signs.some((s) => Math.abs(s.x + 2 - x) < 1.6) || Math.abs(x - L.end - 1.5) < 4;
-  for (const o of L.rects) {
-    if (o.k !== "g") continue;
-    const floating = o.y0 > -12;
-    for (let x = o.x0 + 0.8; x < o.x1 - 0.8; x += 0.9 + rng() * 2.6) {
-      if (blocked(x)) continue;
-      const th = THEMES[Math.floor(themeFOf(L, x))];
-      let t = th.deco[Math.floor(rng() * th.deco.length)];
-      if (floating && (t === "tree" || t === "pine" || t === "palm" || t === "cactus")) t = th.deco[th.deco.length - 1];
-      deco.push({ x, y: o.y1, t, s: 0.75 + rng() * 0.5, h: rng() });
-    }
+  const blocked = (x) => hard.some((o) => x > o.x0 - 1.3 && x < o.x1 + 1.3) || L.cps.some((c) => Math.abs(c.x - x) < 0.7) || L.signs.some((s) => Math.abs(s.x + 2 - x) < 1.6) || Math.abs(x - L.end - 2) < 4;
+  const thOf = (x) => THEMES[L.themes[Math.floor(themeFOf(L, x))]];
+  for (let x = L.start + 3; x < L.end + 20; x += 0.8 + rng() * 2.4) {
+    const h = hAt(L, x), hl = hAt(L, x - 1), hr = hAt(L, x + 1);
+    if (h == null || hl == null || hr == null || Math.abs(hr - hl) > 0.9 || blocked(x)) continue;
+    const th = thOf(x);
+    deco.push({ x, y: Math.min(h, hl * 0.5 + h * 0.5, hr * 0.5 + h * 0.5), t: th.deco[Math.floor(rng() * th.deco.length)], s: 0.75 + rng() * 0.5, h: rng() });
   }
+  for (const o of L.rects) if (o.k === "g" && rng() < 0.7) { const th = thOf(o.x0); deco.push({ x: (o.x0 + o.x1) / 2, y: o.y1, t: th.deco[th.deco.length - 1], s: 0.7, h: rng() }); }
   L.deco = deco; L.decoIdx = new Map();
   for (const d of deco) { const b = Math.floor(d.x / PH.BK); if (!L.decoIdx.has(b)) L.decoIdx.set(b, []); L.decoIdx.get(b).push(d); }
+  for (const s of L.signs) s.y = hAt(L, s.x + 2) ?? hAt(L, s.x) ?? 1;
   L.marks = [];
-  for (let i = 1; i < 4; i++) {
-    let x = L.start + ((L.end - L.start) * i) / 4, y = null;
-    for (let k = 0; k < 60 && (y == null || blocked(x)); k++) { x += 0.5; y = groundTop(L, x); }
-    if (y != null) L.marks.push({ x, y, i });
+  const n = L.themes.length;
+  for (let i = 1; i < n; i++) {
+    let x = L.start + ((L.end - L.start) * i) / n + 0.01, y = null;
+    for (let k = 0; k < 80 && (y == null || blocked(x)); k++) { x += 0.5; y = hAt(L, x); }
+    if (y != null) L.marks.push({ x, y, i: L.themes[i] });
   }
 }
 
@@ -900,9 +966,13 @@ function drawSky(x) {
   ctx.fillStyle = T.far; ctx.beginPath(); ctx.moveTo(0, CH);
   for (let sx = 0; sx <= CW + 8; sx += 8) { const wx = sx / B + camX * 0.12; ctx.lineTo(sx, base - (Math.sin(wx * 0.25) * 1.6 + Math.sin(wx * 0.63 + 1) * 0.9 + 3.2) * B * 0.9); }
   ctx.lineTo(CW, CH); ctx.closePath(); ctx.fill();
-  if (T.i === 2) {   // 설원: 산꼭대기 눈
-    ctx.fillStyle = "rgba(255,255,255,0.7)";
-    for (let sx = 0; sx <= CW; sx += 8) { const wx = sx / B + camX * 0.12, h = Math.sin(wx * 0.25) * 1.6 + Math.sin(wx * 0.63 + 1) * 0.9 + 3.2; if (h > 4.3) ctx.fillRect(sx, base - h * B * 0.9, 8, (h - 4.3) * B * 0.9 + 4); }
+  if (T.i === 2) {   // 설원: 산꼭대기 눈 (산 모양으로 잘라서 위쪽만 하얗게)
+    ctx.save(); ctx.beginPath(); ctx.moveTo(0, CH);
+    for (let sx = 0; sx <= CW + 8; sx += 8) { const wx = sx / B + camX * 0.12; ctx.lineTo(sx, base - (Math.sin(wx * 0.25) * 1.6 + Math.sin(wx * 0.63 + 1) * 0.9 + 3.2) * B * 0.9); }
+    ctx.lineTo(CW, CH); ctx.closePath(); ctx.clip();
+    ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.beginPath(); ctx.moveTo(0, 0);
+    for (let sx = 0; sx <= CW + 8; sx += 8) ctx.lineTo(sx, base - 4.4 * B * 0.9 + Math.sin(sx / 23) * 5);
+    ctx.lineTo(CW, 0); ctx.closePath(); ctx.fill(); ctx.restore();
   }
   // 가까운 언덕
   const base2 = CH * 0.8 + camY * B * 0.3;
@@ -930,7 +1000,7 @@ function drawAmbient(T) {
   }
 }
 function drawWater(T) {
-  const wy = WY(-1.4), t = performance.now() / 1000;
+  const wy = WY(-2.6), t = performance.now() / 1000;
   if (wy > CH) return;
   const gr = ctx.createLinearGradient(0, wy, 0, CH);
   gr.addColorStop(0, T.water); gr.addColorStop(1, "#1c3d6e");
@@ -976,6 +1046,59 @@ function drawGround(o) {
   }
   ctx.strokeStyle = "rgba(0,0,0,0.22)"; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(sx + 1, Math.min(bot, CH + 10)); ctx.lineTo(sx + 1, top); ctx.lineTo(ex - 1, top); ctx.lineTo(ex - 1, Math.min(bot, CH + 10)); ctx.stroke();
+}
+// 곡선 땅 그리기: 구멍(NaN)과 테마 경계에서 끊어서 그려요
+function drawTerrain() {
+  const L = level, i0 = Math.max(0, Math.floor((camX - 2 - L.hx0) / PH.DX)), i1 = Math.min(L.h.length - 1, Math.ceil((camX + CW / B + 2 - L.hx0) / PH.DX));
+  const ok = (k) => k >= 0 && k < L.h.length && L.h[k] === L.h[k];
+  const tOf = (k) => Math.floor(themeFOf(L, L.hx0 + k * PH.DX));
+  let i = i0;
+  while (i <= i1) {
+    if (!ok(i)) { i++; continue; }
+    const ti = tOf(i); let j = i;
+    while (j + 1 <= i1 && ok(j + 1) && tOf(j + 1) === ti) j++;
+    if (j === i && ok(j + 1) && j + 1 <= i1) j++;
+    if (j > i) drawRun(i, j, THEMES[L.themes[ti]], !ok(i - 1), !ok(j + 1));
+    i = j > i ? j : i + 1;
+  }
+}
+function drawRun(a, b, th, leftEdge, rightEdge) {
+  const L = level, X = (k) => WX(L.hx0 + k * PH.DX), Y = (k) => WY(L.h[k]);
+  let minTop = 1e9; for (let k = a; k <= b; k++) minTop = Math.min(minTop, Y(k));
+  if (minTop > CH + 10) return;
+  const gr = ctx.createLinearGradient(0, minTop, 0, minTop + B * 4);
+  gr.addColorStop(0, th.dirt); gr.addColorStop(1, th.dirt2);
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(X(a), CH + 10);
+  for (let k = a; k <= b; k++) ctx.lineTo(X(k), Y(k));
+  ctx.lineTo(X(b), CH + 10); ctx.closePath(); ctx.fill();
+  // 흙 속 돌멩이
+  for (let k = a; k < b; k++) {
+    if (hh(k * 1.37) > 0.5) continue;
+    const px = X(k) + hh(k * 2.1) * 18, py = Math.max(Y(k), Y(k + 1)) + 24 + hh(k * 3.3) * 100, r = 2.5 + hh(k * 9.1) * 3.5;
+    if (py > CH + 6) continue;
+    ctx.fillStyle = "rgba(0,0,0,0.13)"; ell(px, py, r * 1.3, r);
+    ctx.fillStyle = "rgba(255,255,255,0.12)"; ell(px - r * 0.3, py - r * 0.3, r * 0.5, r * 0.3);
+  }
+  // 윗면 (풀 / 모래 / 눈 / 크림) — 땅 모양을 따라 굵은 띠 + 흘러내린 방울
+  const path = (off) => { ctx.beginPath(); for (let k = a; k <= b; k++) (k === a ? ctx.moveTo : ctx.lineTo).call(ctx, X(k), Y(k) + off); };
+  ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.strokeStyle = th.top2; ctx.lineWidth = 4; path(14); ctx.stroke();
+  ctx.strokeStyle = th.top; ctx.lineWidth = 15; path(6.5); ctx.stroke();
+  ctx.fillStyle = th.top;
+  for (let k = a; k < b; k++) if (Math.abs(Y(k + 1) - Y(k)) < 14) circ((X(k) + X(k + 1)) / 2, (Y(k) + Y(k + 1)) / 2 + 13, 3.5 + hh(k * 0.7) * 3);
+  ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 2; path(0.5); ctx.stroke();
+  if (th === THEMES[0]) {   // 초원: 풀잎
+    ctx.strokeStyle = "#37b24d"; ctx.lineWidth = 2; ctx.beginPath();
+    for (let k = a; k < b; k++) for (const f of [0.25, 0.75]) {
+      const x = X(k) + (X(k + 1) - X(k)) * f, y = Y(k) + (Y(k + 1) - Y(k)) * f, hg = 4 + hh(k * 0.13 + f) * 5;
+      ctx.moveTo(x, y + 1); ctx.lineTo(x + 2, y - hg);
+    }
+    ctx.stroke();
+  }
+  ctx.lineCap = "butt";
+  ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.lineWidth = 3;
+  if (leftEdge) { ctx.beginPath(); ctx.moveTo(X(a) + 1, Y(a)); ctx.lineTo(X(a) + 1, CH + 10); ctx.stroke(); }
+  if (rightEdge) { ctx.beginPath(); ctx.moveTo(X(b) - 1, Y(b)); ctx.lineTo(X(b) - 1, CH + 10); ctx.stroke(); }
 }
 function drawBlock(o) {
   const th = themeAt(o.x0), sx = WX(o.x0), ex = WX(o.x1), top = WY(o.y1), bot = WY(o.y0), w = ex - sx, h = bot - top;
@@ -1029,12 +1152,13 @@ function drawLevel() {
   const list = Array.from(seen), t = performance.now() / 1000;
   // 굴 안쪽 그림자
   for (const o of list) if (o.k === "c") {
-    const sx = WX(o.x0), ex = WX(o.x1), bot = WY(o.y0), gy = groundTop(level, (o.x0 + o.x1) / 2), gb = gy == null ? bot + B * 2 : WY(gy);
+    const sx = WX(o.x0), ex = WX(o.x1), bot = WY(o.y0), gy = hAt(level, (o.x0 + o.x1) / 2), gb = gy == null ? bot + B * 2 : WY(gy);
     const gr = ctx.createLinearGradient(0, bot, 0, gb); gr.addColorStop(0, "rgba(20,20,40,0.45)"); gr.addColorStop(1, "rgba(20,20,40,0.15)");
     ctx.fillStyle = gr; ctx.fillRect(sx, bot, ex - sx, gb - bot);
   }
   // 장식 (땅 뒤에 그려서 밑동이 땅에 묻힌 것처럼)
   for (let b = Math.floor(x0 / PH.BK); b <= Math.floor(x1 / PH.BK); b++) for (const d of level.decoIdx.get(b) || EMPTY) drawDeco(d);
+  drawTerrain();
   for (const o of list) if (o.k === "g") drawGround(o);
   for (const o of list) if (o.k === "b") drawBlock(o);
   for (const o of list) if (o.k === "c") drawCave(o);
