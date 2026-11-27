@@ -68,12 +68,13 @@
   .chatform button { padding: 8px 12px; }
 
   #result { position: fixed; inset: 0; background: rgba(10, 30, 60, .45); display: flex; align-items: center; justify-content: center; z-index: 10; }
-  #result .box { width: 440px; padding: 24px; text-align: center; }
+  #result .box { width: 480px; padding: 24px; text-align: center; }
   #result h2 { margin: 0 0 14px; }
   #result ol { list-style: none; padding: 0; margin: 0 0 16px; text-align: left; }
   #result li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: #f8fafc; margin-bottom: 6px; font-weight: 700; }
   #result li.first { background: #fff3bf; }
   #result li .rk { width: 30px; text-align: center; font-size: 20px; }
+  #result li canvas { background: #fff; border-radius: 8px; border: 1px solid #e9ecef; flex: none; }
   #result li .nm { flex: 1; }
   #result li .dd { color: #868e96; font-size: 13px; }
   #result .btns { display: flex; gap: 8px; justify-content: center; }
@@ -119,7 +120,7 @@
         <h3>내 색깔 고르기 <span style="font-weight:400;font-size:13px;color:#888">· 첫 바퀴는 화면 왼쪽 아래 칸에 마우스로 그려요!</span></h3>
         <div id="colPick" class="colpick"></div>
         <div class="opts">
-          <span class="lbl">🎚 난이도</span><div class="grp"><button class="opt" data-k="diff" data-v="0">쉬움</button><button class="opt" data-k="diff" data-v="1">보통</button><button class="opt" data-k="diff" data-v="2">어려움</button></div>
+          <span class="lbl">🎚 난이도</span><div class="grp"><button class="opt" data-k="diff" data-v="0">쉬움</button><button class="opt" data-k="diff" data-v="1">보통</button><button class="opt" data-k="diff" data-v="2">어려움</button><button class="opt" data-k="diff" data-v="3">🔥 지옥</button></div>
           <span class="lbl">📏 맵 길이</span><div class="grp"><button class="opt" data-k="len" data-v="0">짧게</button><button class="opt" data-k="len" data-v="1">보통</button><button class="opt" data-k="len" data-v="2">길게</button></div>
           <span class="lbl">⏱ 제한 시간</span><div class="grp"><button class="opt" data-k="dur" data-v="120">2분</button><button class="opt" data-k="dur" data-v="180">3분</button><button class="opt" data-k="dur" data-v="300">5분</button></div>
         </div>
@@ -130,6 +131,8 @@
         </div>
         <div class="keys">🖍️ <b>왼쪽 아래 칸에 한 번에 쭉 그리면</b> 그 모양이 바로 바퀴가 돼서 빙글빙글 돌아요. 달리는 중에도 언제든 다시 그릴 수 있어요!<br>
           ⚪ 동그라미 = 평지에서 빠름 · 📏 긴 막대·별 = 높은 벽을 기어오름 · 🔵 크게 = 구멍·징검다리를 건넘 · 🔹 작게 = 낮은 굴 통과<br>
+          ⬆️ <b>Space · ↑ · W</b> 점프 · 🎁 물음표 상자를 먹고 <b>E</b> 또는 <b>Shift</b> 로 아이템 사용 (뒤처질수록 좋은 아이템!)<br>
+          🚀 부스터 · 🛡️ 방패 · ⚡ 번개(앞사람 전부 느리게) · 🧊 얼음(1등 얼리기) · 🖍️ 낙서 폭탄(남들 바퀴를 엉망 낙서로!)<br>
           🌊 물에 빠지면 체크포인트부터 · <b>R</b> 체크포인트로 돌아가기 · <b>Enter</b> 채팅 · 완주 뒤 <b>← →</b> 로 볼 친구 바꾸기</div>
       </div>
     </div>
@@ -187,34 +190,39 @@ function shapeInfo(pts) {
   return { pts, R, w: Math.min(16, sp / R) };
 }
 function circleShape(r, n) { const p = []; for (let i = 0; i <= n; i++) { const a = (i / n) * Math.PI * 2; p.push(Math.round(Math.cos(a) * r * 20) / 20, Math.round(Math.sin(a) * r * 20) / 20); } return shapeInfo(p); }
-function newCar(x, y, sh) { return { x, y, vx: 0, vy: 0, a: 0, pts: sh.pts, w: sh.w, R: sh.R, ground: false }; }
+function newCar(x, y, sh) { return { x, y, vx: 0, vy: 0, a: 0, pts: sh.pts, w: sh.w, R: sh.R, ground: false, gT: 0, trT: 0, mul: 1 }; }
+// 지금 위치의 특수 구간 (가속발판·트램펄린·얼음·늪·바람)
+function zoneAt(L, x) { for (const z of L.zones) if (x >= z.x0 && x <= z.x1) return z; return null; }
+// 움직이는 발판은 게임 시간(L.time)에 따라 위아래로 움직여요 → 모두에게 똑같이
+const rdy = (L, o) => (o.amp ? o.amp * Math.sin(L.time * o.sp + o.ph) : 0);
 // 닿은 점을 밀어내고(nx,ny 방향으로 pen 만큼), 마찰로 속도를 바꿈
-function hit(P, rx, ry, nx, ny, pen, spin) {
+function hit(P, rx, ry, nx, ny, pen, spin, mu) {
   P.x += nx * pen; P.y += ny * pen;
-  const w = spin ? P.w : 0;
+  const w = spin ? P.we : 0;
   let vrx = P.vx + w * ry, vry = P.vy - w * rx;          // 닿은 점이 실제로 움직이는 속도
   const vn = vrx * nx + vry * ny;
   if (vn < 0) {
     const jn = -vn; P.vx += nx * jn; P.vy += ny * jn; vrx += nx * jn; vry += ny * jn;
-    const tx = -ny, ty = nx, vt = vrx * tx + vry * ty, lim = PH.MU * jn;
+    const tx = -ny, ty = nx, vt = vrx * tx + vry * ty, lim = mu * jn;
     const jt = Math.max(-lim, Math.min(lim, -vt)); P.vx += tx * jt; P.vy += ty * jt;
   }
-  if (ny > 0.5) P.ground = true;
+  if (ny > 0.5) { P.ground = true; P.gT = 0; }
 }
 function contactRects(P, L, rx, ry, rad, spin) {
   const px = P.x + rx, py = P.y + ry;
   for (const o of near(L, px)) {
-    if (px <= o.x0 - rad || px >= o.x1 + rad || py <= o.y0 - rad || py >= o.y1 + rad) continue;
-    const dl = px - (o.x0 - rad), dr = o.x1 + rad - px, dd = py - (o.y0 - rad), du = o.y1 + rad - py;
+    const dy = rdy(L, o), y0 = o.y0 + dy, y1 = o.y1 + dy;
+    if (px <= o.x0 - rad || px >= o.x1 + rad || py <= y0 - rad || py >= y1 + rad) continue;
+    const dl = px - (o.x0 - rad), dr = o.x1 + rad - px, dd = py - (y0 - rad), du = y1 + rad - py;
     let pen = du, nx = 0, ny = 1;
     if (dl < pen) { pen = dl; nx = -1; ny = 0; }
     if (dr < pen) { pen = dr; nx = 1; ny = 0; }
     if (dd < pen) { pen = dd; nx = 0; ny = -1; }
-    hit(P, rx, ry, nx, ny, pen, spin);
+    hit(P, rx, ry, nx, ny, pen, spin, PH.MU);
     return;
   }
 }
-function contactGround(P, L, rx, ry, rad, spin) {
+function contactGround(P, L, rx, ry, rad, spin, mu) {
   const px = P.x + rx, py = P.y + ry, f = (px - L.hx0) / PH.DX, i = Math.floor(f);
   if (i < 0 || i + 1 >= L.h.length) return;
   const a = L.h[i], b = L.h[i + 1];
@@ -226,11 +234,16 @@ function contactGround(P, L, rx, ry, rad, spin) {
   const xl = L.hx0 + i * PH.DX, xr = xl + PH.DX;           // 구멍 가장자리 옆면
   if (i > 0 && L.h[i - 1] !== L.h[i - 1]) { const d = px - xl + rad; if (d < pen) { pen = d; nx = -1; ny = 0; } }
   if (i + 2 < L.h.length && L.h[i + 2] !== L.h[i + 2]) { const d = xr - px + rad; if (d < pen) { pen = d; nx = 1; ny = 0; } }
-  hit(P, rx, ry, nx, ny, pen, spin);
+  hit(P, rx, ry, nx, ny, pen, spin, mu);
 }
+// 점프: 땅에 닿은 지 0.12초 안이면 뛸 수 있어요
+function tryJump(P) { if (P.gT < 0.12) { P.vy = Math.max(P.vy, 0) + 11.5; P.gT = 1; return true; } return false; }
 // 1/120초 한 번 움직이기. 결과: 0 = 계속, 1 = 물에 빠짐, 2 = 결승
 function pStep(P, L) {
-  P.ground = false;
+  P.ground = false; P.gT += PH.DT; if (P.trT > 0) P.trT -= PH.DT;
+  P.we = P.w * P.mul;
+  const z = zoneAt(L, P.x), mu = z && z.k === "ice" ? 0.28 : PH.MU;
+  if (z && z.k === "wind") P.vx += z.v * PH.DT;
   P.vy -= PH.G * PH.DT;
   const sp = Math.hypot(P.vx, P.vy); if (sp > PH.VMAX) { P.vx *= PH.VMAX / sp; P.vy *= PH.VMAX / sp; }
   P.x += P.vx * PH.DT; P.y += P.vy * PH.DT;
@@ -238,14 +251,19 @@ function pStep(P, L) {
   const c = Math.cos(P.a), s = Math.sin(P.a), pts = P.pts;
   for (let i = 0; i < pts.length; i += 2) {
     const rx = pts[i] * c - pts[i + 1] * s, ry = pts[i] * s + pts[i + 1] * c;
-    contactGround(P, L, rx, ry, PH.PR, true); contactRects(P, L, rx, ry, PH.PR, true);
+    contactGround(P, L, rx, ry, PH.PR, true, mu); contactRects(P, L, rx, ry, PH.PR, true);
   }
-  contactGround(P, L, 0, 0, PH.BR, false); contactRects(P, L, 0, 0, PH.BR, false);
+  contactGround(P, L, 0, 0, PH.BR, false, mu); contactRects(P, L, 0, 0, PH.BR, false);
+  if (z && P.gT < 0.05) {
+    if (z.k === "mud") { P.vx *= 1 - 3.2 * PH.DT; }
+    else if (z.k === "pad") { P.vx = Math.min(P.vx + 70 * PH.DT, 14); }
+    else if (z.k === "tramp" && P.trT <= 0 && P.vy < 4) { P.vy = 15.5; P.trT = 0.5; }
+  }
   if (P.y < L.water) return 1;
   return P.x >= L.end ? 2 : 0;
 }
 function insideAny(L, px, py, m) {
-  for (const o of near(L, px)) if (px > o.x0 + m && px < o.x1 - m && py > o.y0 + m && py < o.y1 - m) return true;
+  for (const o of near(L, px)) { const dy = rdy(L, o); if (px > o.x0 + m && px < o.x1 - m && py > o.y0 + dy + m && py < o.y1 + dy - m) return true; }
   const h = hAt(L, px); return h !== null && py < h - m;
 }
 function overlaps(L, x, y, pts, a) {
@@ -262,9 +280,10 @@ function tryFit(P, L, sh) {
 
 // 난이도별 설정 (hill = 언덕 높이, steep = 언덕 길이÷높이: 작을수록 가파름)
 const DIFFS = [
-  { roll: [0.3, 0.7], hill: [1.5, 2.6], steep: [4.8, 6.5], wall: [1.0, 1.7], pit: [1.2, 2.0], tun: 2.7, bump: 0.3, w: { roll: 3, hill: 3, climb: 2, descend: 2, cliff: 2, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 2, islands: 1 } },
-  { roll: [0.5, 1.1], hill: [2.0, 3.6], steep: [3.5, 5.0], wall: [1.4, 2.3], pit: [1.6, 2.7], tun: 2.3, bump: 0.4, w: { roll: 3, hill: 3, climb: 2, descend: 2, cliff: 3, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 2 } },
-  { roll: [0.7, 1.5], hill: [2.5, 4.5], steep: [2.7, 3.8], wall: [1.9, 2.8], pit: [2.1, 3.2], tun: 2.0, bump: 0.5, w: { roll: 2, hill: 3, climb: 2, descend: 2, cliff: 3, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 3 } },
+  { roll: [0.3, 0.7], hill: [1.5, 2.6], steep: [4.8, 6.5], wall: [1.0, 1.7], pit: [1.2, 2.0], tun: 2.7, bump: 0.3, wind: [3, 4.5], w: { roll: 3, hill: 3, climb: 2, descend: 2, cliff: 2, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 2, islands: 1, pad: 2, tramp: 2, ice: 1, mud: 1, wind: 1, movers: 1 } },
+  { roll: [0.5, 1.1], hill: [2.0, 3.6], steep: [3.5, 5.0], wall: [1.4, 2.3], pit: [1.6, 2.7], tun: 2.3, bump: 0.4, wind: [4, 5.5], w: { roll: 2, hill: 3, climb: 2, descend: 2, cliff: 3, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 2, pad: 2, tramp: 2, ice: 2, mud: 2, wind: 2, movers: 2 } },
+  { roll: [0.7, 1.5], hill: [2.5, 4.5], steep: [2.7, 3.8], wall: [1.9, 2.8], pit: [2.1, 3.2], tun: 2.0, bump: 0.5, wind: [5, 6.5], w: { roll: 1, hill: 3, climb: 1, descend: 1, cliff: 3, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 3, pad: 1, tramp: 2, ice: 2, mud: 2, wind: 2, movers: 3 } },
+  { roll: [0.9, 1.8], hill: [3.0, 5.0], steep: [2.3, 3.0], wall: [2.4, 3.1], pit: [2.3, 3.1], tun: 1.8, bump: 0.6, wind: [6, 8], w: { roll: 1, hill: 3, climb: 1, descend: 1, cliff: 3, drop: 1, crate: 3, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 3, pad: 1, tramp: 2, ice: 2, mud: 2, wind: 3, movers: 3 } },
 ];
 const LENS = [230, 400, 580];
 const HMIN = 0.4, HMAX = 11;
@@ -277,7 +296,7 @@ const smooth = (t) => t * t * (3 - 2 * t);
 function genLevel(seed, di, li) {
   const rng = mulberry32(seed), D = DIFFS[di];
   const rf = (a, b) => a + rng() * (b - a), ri = (a, b) => a + Math.floor(rng() * (b - a + 1));
-  const L = { rects: [], cps: [], signs: [], start: 2, end: 0, hx0: -16, h: [], water: -3 };
+  const L = { rects: [], cps: [], signs: [], zones: [], items: [], start: 2, end: 0, hx0: -16, h: [], water: -3, time: 0 };
   const H = L.h;
   let gh = 1;
   const xNow = () => L.hx0 + (H.length - 1) * PH.DX;
@@ -328,7 +347,7 @@ function genLevel(seed, di, li) {
     } else if (type === "pit") {
       sign("pit"); flat(5); hole(rf(D.pit[0], D.pit[1])); land(5);
     } else if (type === "ramp") {
-      sign("ramp"); flat(4);
+      sign("ramp"); { const x = xNow(); flat(4); if (rng() < 0.6) L.zones.push({ x0: x + 0.5, x1: x + 3, k: "pad" }); }
       const g0 = gh; add(5, (t, g) => g + 1.3 * t * t);
       hole(rf(D.pit[0], D.pit[1])); gh = g0; land(6);
     } else if (type === "bumps") {
@@ -340,6 +359,26 @@ function genLevel(seed, di, li) {
       add(len, (t, g) => g + 0.3 * Math.sin(Math.PI * 2 * t));
       L.rects.push({ x0: x, x1: x + len, y0: g0 + 0.3 + D.tun, y1: g0 + 45, k: "c" });
       flat(4);
+    } else if (type === "pad") {
+      flat(3); const x = xNow(); flat(2.5); L.zones.push({ x0: x, x1: x + 2.5, k: "pad" }); flat(7);
+    } else if (type === "tramp") {
+      sign("tramp"); flat(4); const x = xNow(); flat(2); L.zones.push({ x0: x + 0.2, x1: x + 1.8, k: "tramp" }); flat(2.5);
+      const bx = xNow(), Hh = Math.min(D.wall[1] * 1.15, 3.1); L.rects.push({ x0: bx, x1: bx + 1.5, y0: gh - 0.5, y1: gh + Hh, k: "b" }); flat(8);
+    } else if (type === "ice") {
+      sign("ice"); const m = ri(2, 3), A = rf(0.2, 0.5), x = xNow();
+      add(m * rf(5, 7), (t, g) => g + A * Math.sin(Math.PI * m * t) ** 2); L.zones.push({ x0: x, x1: xNow(), k: "ice" }); flat(1);
+    } else if (type === "mud") {
+      sign("mud"); const x = xNow(); flat(rf(7, 11)); L.zones.push({ x0: x, x1: xNow(), k: "mud" }); flat(1);
+    } else if (type === "wind") {
+      const dir = rng() < 0.6 ? -1 : 1, v = dir * rf(D.wind[0], D.wind[1]), A = rf(0.2, 0.6), x = xNow();
+      sign(dir < 0 ? "windB" : "windF");
+      add(rf(14, 20), (t, g) => g + A * Math.sin(Math.PI * 2 * t) ** 2); L.zones.push({ x0: x, x1: xNow(), k: "wind", v }); flat(1);
+    } else if (type === "movers") {
+      sign("movers"); flat(5);
+      const n = ri(2, 3); let x = xNow();
+      for (let i = 0; i < n; i++) { const gap = rf(D.pit[0] * 0.6, D.pit[1] * 0.7), sw = rf(2, 2.6); L.rects.push({ x0: x + gap, x1: x + gap + sw, y0: gh - 0.8, y1: gh, k: "m", amp: rf(0.7, 1.2), sp: rf(1.5, 2.3), ph: rng() * 6 }); x += gap + sw; }
+      x += rf(D.pit[0] * 0.6, D.pit[1] * 0.7);
+      hole(x - xNow() - PH.DX); land(5);
     } else if (type === "islands") {
       sign("stones"); flat(5);
       const n = ri(2, 3); let x = xNow(), holeLen = 0;
@@ -351,6 +390,13 @@ function genLevel(seed, di, li) {
   L.end = xNow() + 8; L.endY = gh;
   flat(40);
   for (const c of L.cps) c.y = hAt(L, c.x) ?? gh;
+  // 아이템 상자: 체크포인트 두 개마다 하나씩 (특수 구간·상자 위는 피해서)
+  L.cps.forEach((c, i) => {
+    if (i % 2 === 0) return;
+    const x = c.x + 6.5, h = hAt(L, x);
+    if (h == null || zoneAt(L, x) || L.rects.some((o) => x > o.x0 - 1 && x < o.x1 + 1)) return;
+    L.items.push({ id: i, x, y: h + 1.7 });
+  });
   buildIndex(L);
   return L;
 }
@@ -362,7 +408,11 @@ const COLORS = [
 ];
 const COL_MAP = Object.fromEntries(COLORS.map((c) => [c.id, c.c]));
 const colOf = (id) => COL_MAP[id] || COLORS[0].c;
-const SIGN_TXT = { wall: "🧱 높은 벽! 다리를 길게", pit: "🌊 구멍! 크게 그려", tunnel: "🕳️ 낮은 굴! 작게 그려", stones: "🪨 징검다리! 크게", hill: "⛰️ 급경사! 별·막대로", ramp: "🚀 점프대! 빠르게 날아!" };
+const SIGN_TXT = { wall: "🧱 높은 벽! 다리를 길게", pit: "🌊 구멍! 크게 그리거나 점프", tunnel: "🕳️ 낮은 굴! 작게 그려", stones: "🪨 징검다리! 크게", hill: "⛰️ 급경사! 별·막대로", ramp: "🚀 점프대! 빠르게 날아!",
+  tramp: "🟣 트램펄린! 높이 튕겨", ice: "🧊 얼음! 미끄러워", mud: "🍫 끈적 늪! 느려져", windB: "💨 맞바람! 밀려나", windF: "💨 뒷바람! 쌩쌩", movers: "⬆️ 움직이는 발판! 타이밍" };
+const ITEMS = { boost: "🚀", shield: "🛡️", bolt: "⚡", ice: "🧊", scribble: "🖍️" };
+const ITEM_NAME = { boost: "부스터", shield: "방패", bolt: "번개", ice: "얼음", scribble: "낙서 폭탄" };
+const DIFF_NAME = ["쉬움", "보통", "어려움", "🔥 지옥"];
 
 // ===================== 작은 도구들 =====================
 const $ = (id) => document.getElementById(id);
@@ -492,9 +542,10 @@ function handle(m) {
   if (m.t === "pos") {
     const o = others[m.id], sc = scores[m.id]; if (!o || !sc) return;
     if (!o.alive || Math.hypot(o.rx - m.x, o.ry - m.y) > 5) { o.rx = m.x; o.ry = m.y; o.ra = m.a; }
-    Object.assign(o, { x: m.x, y: m.y, a: m.a, w: m.w || 3, recv: performance.now(), alive: true });
+    Object.assign(o, { x: m.x, y: m.y, a: m.a, w: m.w || 3, e: m.e || 0, recv: performance.now(), alive: true });
     sc.best = Math.max(sc.best, m.b); sc.d = m.d; return;
   }
+  if (m.t === "atk") { if (phase === "play") onAttack(m); return; }
   if (m.t === "shape") { const o = others[m.id], p = dec(m.s); if (o && p) o.pts = p; if (present[m.id] && p) present[m.id].shape = shapeInfo(p); return; }
   if (m.t === "dead") {
     const o = others[m.id], sc = scores[m.id]; if (!sc) return;
@@ -531,8 +582,9 @@ function startGame(m) {
     if (p.id !== myId) others[p.id] = { x: level.start, y: y0 + info.R + 0.1, rx: level.start, ry: y0 + info.R + 0.1, a: 0, ra: 0, w: info.w, recv: performance.now(), alive: true, fin: scores[p.id].fin, name: p.name, col: scores[p.id].col, pts: sh };
   });
   const mine = m.ago == null && parts.some((p) => p.id === myId);
-  me = mine ? { P: newCar(level.start, hAt(level, level.start) + myShape.R + 0.1, myShape), alive: true, deadAt: 0, deaths: 0, fin: false, acc: 0, best: level.start, lastSend: 0, lastShape: 0, cpi: -1, ti: 0, chkX: level.start, chkT: 0, stuck: 0 } : null;
+  me = mine ? { P: newCar(level.start, hAt(level, level.start) + myShape.R + 0.1, myShape), alive: true, deadAt: 0, deaths: 0, fin: false, acc: 0, best: level.start, lastSend: 0, lastShape: 0, cpi: -1, ti: 0, item: null, shield: false, boostT: 0, slowT: 0, frozenT: 0, picked: {}, jumpAt: 0, chkX: level.start, chkT: 0, stuck: 0 } : null;
   $("result").classList.add("hidden");
+  if (document.activeElement) document.activeElement.blur();
   renderPlayers(); renderLobbyBar();
   if (me) sysMsg("곧 시작! 막히면 왼쪽 아래 칸에 새로 그려요 🖍️");
 }
@@ -638,9 +690,14 @@ $("board").addEventListener("pointercancel", () => { stroke = null; });
 function finishStroke(s) {
   if (s.length < 3) return;
   const cx0 = PAD.x + PAD.s / 2, cy0 = PAD.y + PAD.s / 2;
-  const u = s.map(([x, y]) => [(x - cx0) / PADK, -(y - cy0) / PADK]);
+  const info = shapeFromUnits(s.map(([x, y]) => [(x - cx0) / PADK, -(y - cy0) / PADK]));
+  if (!info) return toast("조금 더 크게 그려 줘!");
+  applyShape(info);
+}
+// 점 목록(칸 단위) → 같은 간격으로 다시 찍고 가운데 맞춘 바퀴 모양
+function shapeFromUnits(u) {
   let len = 0; for (let i = 1; i < u.length; i++) len += Math.hypot(u[i][0] - u[i - 1][0], u[i][1] - u[i - 1][1]);
-  if (len < 0.8) return toast("조금 더 크게 그려 줘!");
+  if (len < 0.8) return null;
   // 같은 간격으로 점 다시 찍기 (최대 70개 정도)
   const sp = Math.max(0.1, len / 70), out = [u[0][0], u[0][1]];
   let carry = 0;
@@ -656,14 +713,20 @@ function finishStroke(s) {
   for (let i = 0; i < out.length; i += 2) { x0 = Math.min(x0, out[i]); x1 = Math.max(x1, out[i]); y0 = Math.min(y0, out[i + 1]); y1 = Math.max(y1, out[i + 1]); }
   const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
   const pts = out.map((v, i) => Math.round((v - (i % 2 ? my : mx)) * 20) / 20);
-  const info = shapeInfo(pts);
-  if (Math.max(x1 - x0, y1 - y0) < 0.5) return toast("조금 더 크게 그려 줘!");
-  applyShape(info);
+  if (Math.max(x1 - x0, y1 - y0) < 0.5) return null;
+  return shapeInfo(pts);
 }
-function applyShape(info) {
+// 낙서 폭탄 맞았을 때 쓰는 엉망진창 낙서
+function scribbleShape() {
+  const u = []; let x = 0, y = 0;
+  for (let i = 0; i < 12; i++) { x = Math.max(-0.9, Math.min(0.9, x + (Math.random() - 0.5) * 1.1)); y = Math.max(-0.9, Math.min(0.9, y + (Math.random() - 0.5) * 1.1)); u.push([x, y]); }
+  u.push([u[0][0] + 0.3, u[0][1]]);
+  return shapeFromUnits(u) || circleShape(0.5, 10);
+}
+function applyShape(info, forced) {
   if (phase === "play" && me && !me.fin && me.alive && gt() >= 0) {
     const fit = tryFit(me.P, level, info);
-    if (!fit) return toast("여기선 그 모양이 안 들어가요! 더 작게 그려 봐");
+    if (!fit) { if (!forced) toast("여기선 그 모양이 안 들어가요! 더 작게 그려 봐"); return; }
     Object.assign(me.P, { x: fit.x, y: fit.y, pts: info.pts, w: info.w, R: info.R });
     me.stuck = 0; me.chkX = me.P.x; me.chkT = performance.now();
     particles.push({ txt: "🖍️ 변신!", x: me.P.x, y: me.P.y + info.R + 0.8, vx: 0, vy: 1.5, life: 0.9, max: 0.9 });
@@ -671,7 +734,7 @@ function applyShape(info) {
     Object.assign(me.P, { pts: info.pts, w: info.w, R: info.R });
   }
   myShape = info; shapeV++;
-  try { localStorage.setItem("dwr-shape", JSON.stringify(enc(info.pts))); } catch (e) {}
+  if (!forced) try { localStorage.setItem("dwr-shape", JSON.stringify(enc(info.pts))); } catch (e) {}
   if (present[myId]) present[myId].shape = info;
   if (phase === "play" && me) { send({ t: "shape", id: myId, s: enc(info.pts) }); me.lastShape = performance.now(); }
   else if (net) net.retrack();
@@ -683,6 +746,8 @@ addEventListener("keydown", (e) => {
   if (tag === "INPUT" || tag === "TEXTAREA") return;
   if (!net) return;
   if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("chatInput").focus(); return; }
+  if ((e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") && phase === "play") { e.preventDefault(); if (me && !e.repeat) me.jumpAt = performance.now(); return; }
+  if ((e.code === "KeyE" || e.code === "ShiftLeft" || e.code === "ShiftRight") && !e.repeat && phase === "play" && me && !me.fin && me.alive && gt() >= 0) { e.preventDefault(); useItem(); return; }
   if (e.code === "KeyR" && !e.repeat && phase === "play" && me && !me.fin && me.alive && gt() >= 0) { e.preventDefault(); me.deathX = me.P.x; respawn(); toast("🚩 체크포인트로!"); return; }
   if ((e.code === "ArrowLeft" || e.code === "ArrowRight") && phase === "play" && (!me || me.fin)) { e.preventDefault(); switchWatch(e.code === "ArrowLeft" ? -1 : 1); }
 });
@@ -699,7 +764,41 @@ function splash(x, y) {
 }
 function sendPos() {
   const P = me.P; me.lastSend = performance.now();
-  send({ t: "pos", id: myId, x: Math.round(P.x * 100) / 100, y: Math.round(P.y * 100) / 100, a: Math.round(P.a * 100) / 100, w: Math.round(P.w * 100) / 100, b: Math.round(me.best * 10) / 10, d: me.deaths });
+  send({ t: "pos", id: myId, x: Math.round(P.x * 100) / 100, y: Math.round(P.y * 100) / 100, a: Math.round(P.a * 100) / 100, w: Math.round(P.w * P.mul * 100) / 100, b: Math.round(me.best * 10) / 10, d: me.deaths, e: myFx() });
+}
+const myFx = () => (me.boostT > 0 ? 1 : 0) | (me.slowT > 0 ? 2 : 0) | (me.frozenT > 0 ? 4 : 0) | (me.shield ? 8 : 0);
+// ===================== 아이템 =====================
+function progOf(id) { if (id === myId) return me ? me.P.x : 0; const o = others[id]; return o ? o.rx : 0; }
+function rollItem() {
+  const ids = parts.filter((p) => !scores[p.id].fin && (p.id === myId || present[p.id])).map((p) => p.id).sort((a, b) => progOf(b) - progOf(a));
+  const r = ids.length > 1 ? ids.indexOf(myId) / (ids.length - 1) : 0.5;        // 0 = 1등, 1 = 꼴등
+  const table = r < 0.34 ? { boost: 3, shield: 3, scribble: 2, bolt: 1 } : r < 0.67 ? { boost: 3, shield: 2, scribble: 2, bolt: 2, ice: 1 } : { boost: 3, bolt: 3, ice: 3, scribble: 1 };
+  let tot = 0; for (const k in table) tot += table[k];
+  let x = Math.random() * tot; for (const k in table) { x -= table[k]; if (x < 0) return k; }
+  return "boost";
+}
+function useItem() {
+  const k = me.item; if (!k) return;
+  me.item = null;
+  const rivals = parts.filter((p) => p.id !== myId && !scores[p.id].fin && others[p.id]).map((p) => p.id);
+  let to = [];
+  if (k === "boost") me.boostT = 3;
+  else if (k === "shield") me.shield = true;
+  else if (k === "bolt") to = rivals.filter((id) => progOf(id) > me.P.x);
+  else if (k === "ice") { const lead = rivals.sort((a, b) => progOf(b) - progOf(a))[0]; if (lead) to = [lead]; }
+  else if (k === "scribble") to = rivals;
+  if ((k === "bolt" || k === "ice" || k === "scribble") && !to.length) toast(k === "bolt" ? "⚡ 내 앞에 아무도 없어! (헛방)" : "맞힐 사람이 없어! (헛방)");
+  emit({ t: "atk", k, from: myId, name: myName, to, tn: to.length === 1 && scores[to[0]] ? scores[to[0]].name : "" });
+}
+function onAttack(m) {
+  const txt = { boost: `🚀 ${m.name} 님 부스터!`, shield: `🛡️ ${m.name} 님 방패 장착!`, bolt: `⚡ ${m.name} 님의 번개! 앞사람들 느려짐`, ice: `🧊 ${m.name} 님이 ${m.tn || "1등"} 님을 얼렸다!`, scribble: `🖍️ ${m.name} 님의 낙서 폭탄! 바퀴 강제 변신` }[m.k];
+  if (txt) pushFeed(txt);
+  if (!me || me.fin || !me.alive || m.from === myId || !(m.to || []).includes(myId)) return;
+  if (me.shield) { me.shield = false; particles.push({ txt: "🛡️ 막았다!", x: me.P.x, y: me.P.y + me.P.R + 1, vx: 0, vy: 1.5, life: 1, max: 1 }); sendPos(); return; }
+  if (m.k === "bolt") { me.slowT = 2.2; particles.push({ txt: "⚡ 찌릿!", x: me.P.x, y: me.P.y + me.P.R + 1, vx: 0, vy: 1.5, life: 1, max: 1 }); }
+  else if (m.k === "ice") { me.frozenT = 1.6; particles.push({ txt: "🧊 꽁꽁!", x: me.P.x, y: me.P.y + me.P.R + 1, vx: 0, vy: 1.5, life: 1, max: 1 }); }
+  else if (m.k === "scribble") { applyShape(scribbleShape(), true); toast("🖍️ 낙서 폭탄 맞았다! 얼른 다시 그려!"); }
+  sendPos();
 }
 function die() {
   const P = me.P;
@@ -726,15 +825,29 @@ function finish() {
 function updateMe(dt) {
   if (!me || me.fin || gt() < 0) return;
   if (!me.alive) { if (performance.now() - me.deadAt > RESPAWN_MS) respawn(); return; }
-  const P = me.P;
+  const P = me.P, now = performance.now();
+  me.boostT = Math.max(0, me.boostT - dt); me.slowT = Math.max(0, me.slowT - dt); me.frozenT = Math.max(0, me.frozenT - dt);
+  P.mul = (me.boostT > 0 ? 1.6 : 1) * (me.slowT > 0 ? 0.45 : 1);
+  if (me.boostT > 0 && Math.random() < 0.7) particles.push({ x: P.x - 0.4, y: P.y - P.R * 0.3, vx: -3, vy: Math.random(), life: 0.4, max: 0.4, s: 0.2, color: Math.random() < 0.5 ? "#ff922b" : "#ffd43b" });
+  if (me.frozenT > 0) { me.acc = 0; if (now - me.lastSend > 80) sendPos(); return; }
+  level.time = Math.max(0, gt());
   me.acc += Math.min(dt, 0.05);
   while (me.acc >= PH.DT) {
     me.acc -= PH.DT;
+    if (me.jumpAt && now - me.jumpAt < 150 && tryJump(P)) { me.jumpAt = 0; for (let i = 0; i < 6; i++) particles.push({ x: P.x + (Math.random() - 0.5) * P.R, y: P.y - P.R, vx: (Math.random() - 0.5) * 3, vy: 1, life: 0.35, max: 0.35, s: 0.15, color: "rgba(255,255,255,0.8)" }); }
     const r = pStep(P, level);
     if (r === 1) { die(); return; }
     if (r === 2) { finish(); return; }
   }
   if (P.x > me.best) me.best = P.x;
+  // 아이템 상자 먹기 (내 상자는 먹고 4초 뒤 다시 생겨요)
+  if (!me.item) for (const it of level.items) {
+    if (Math.abs(it.x - P.x) < 1.3 && Math.abs(it.y - P.y) < Math.max(1.5, P.R + 0.5) && !(me.picked[it.id] > now)) {
+      me.picked[it.id] = now + 4000; me.item = rollItem();
+      particles.push({ txt: `${ITEMS[me.item]} ${ITEM_NAME[me.item]}!`, x: it.x, y: it.y + 0.8, vx: 0, vy: 1.5, life: 1, max: 1 });
+      break;
+    }
+  }
   let ci = -1; level.cps.forEach((c, i) => { if (c.x <= P.x) ci = i; });
   if (ci > me.cpi) { if (me.cpi >= 0) particles.push({ txt: "🚩 체크!", x: level.cps[ci].x + 0.5, y: level.cps[ci].y + 2.5, vx: 0, vy: 1.5, life: 1, max: 1 }); me.cpi = ci; }
   const ti = Math.floor(themeF(P.x)); if (ti > me.ti) { me.ti = ti; pushFeed(`${THEMES[level.themes[ti]].name} 도착!`); }
@@ -775,15 +888,21 @@ setInterval(() => {
   if (firstFinAt) left = Math.min(left, GRACE_SEC - (performance.now() - firstFinAt) / 1000);
   $("timerTxt").textContent = t < 0 ? "" : (firstFinAt ? "⏳ 마감 " : "⏱ ") + Math.max(0, Math.ceil(left)) + "초";
   const fin = parts.filter((p) => scores[p.id].fin).length;
-  $("status").textContent = t < 0 ? "바퀴를 그려 두세요!" : `${["쉬움", "보통", "어려움"][playCfg.diff]} · 완주 ${fin}/${parts.length}`;
+  $("status").textContent = t < 0 ? "바퀴를 그려 두세요!" : `${DIFF_NAME[playCfg.diff] || ""} · 완주 ${fin}/${parts.length}`;
 }, 300);
 
 function showResult(res) {
   phase = "result"; stroke = null;
   const medal = ["🥇", "🥈", "🥉"], host = isHost();
-  $("resultBox").innerHTML = `<h2>🏁 결과</h2><ol>${res.map((r, i) => `<li class="${i === 0 ? "first" : ""}"><span class="rk">${medal[i] || i + 1}</span><span class="nm">${esc(r.name)}${r.id === myId ? " (나)" : ""}</span><span>${r.fin ? fmtTime(r.time) : Math.floor(progress(r.best)) + "%"}</span><span class="dd">🌊${r.d}</span></li>`).join("")}</ol>` +
+  $("resultBox").innerHTML = `<h2>🏁 결과</h2><p style="margin:-8px 0 12px;color:#888;font-size:13px">🖼️ 옆 그림은 각자 마지막에 쓴 바퀴!</p><ol>${res.map((r, i) => `<li class="${i === 0 ? "first" : ""}"><span class="rk">${medal[i] || i + 1}</span><canvas class="gal" width="64" height="44" data-id="${esc(r.id)}" data-col="${esc(r.col)}"></canvas><span class="nm">${esc(r.name)}${r.id === myId ? " (나)" : ""}</span><span>${r.fin ? fmtTime(r.time) : Math.floor(progress(r.best)) + "%"}</span><span class="dd">🌊${r.d}</span></li>`).join("")}</ol>` +
     (host ? `<div class="btns"><button class="green" id="againBtn">🔁 새 맵으로 한 판 더</button><button id="toLobbyBtn">🏠 대기실로</button></div>` : `<p class="hostnote">방장이 다음 판을 고르는 중…</p>`);
   $("result").classList.remove("hidden");
+  // 각자 마지막에 쓴 바퀴 그림 보여주기
+  document.querySelectorAll("#resultBox canvas.gal").forEach((c) => {
+    const id = c.dataset.id, pts = id === myId ? myShape.pts : others[id] && others[id].pts;
+    if (!pts) return;
+    const R = shapeInfo(pts).R; drawWheel(c.getContext("2d"), pts, 32, 22, 0, 17 / Math.max(R, 0.6), colOf(c.dataset.col), 1);
+  });
   if (host) { $("againBtn").onclick = startRound; $("toLobbyBtn").onclick = () => emit({ t: "lobby" }); }
   renderPlayers();
 }
@@ -1100,6 +1219,91 @@ function drawRun(a, b, th, leftEdge, rightEdge) {
   if (leftEdge) { ctx.beginPath(); ctx.moveTo(X(a) + 1, Y(a)); ctx.lineTo(X(a) + 1, CH + 10); ctx.stroke(); }
   if (rightEdge) { ctx.beginPath(); ctx.moveTo(X(b) - 1, Y(b)); ctx.lineTo(X(b) - 1, CH + 10); ctx.stroke(); }
 }
+// 움직이는 발판
+function drawMover(o) {
+  const dy = rdy(level, o), sx = WX(o.x0), ex = WX(o.x1), top = WY(o.y1 + dy), bot = WY(o.y0 + dy), w = ex - sx;
+  ctx.fillStyle = "rgba(0,0,0,0.12)"; ell((sx + ex) / 2, WY(-2.6) - 4, w * 0.4, 5);
+  ctx.fillStyle = "#748ffc"; rr(sx, top, w, bot - top, 6);
+  ctx.fillStyle = "#91a7ff"; rr(sx + 3, top + 3, w - 6, 6, 3);
+  ctx.strokeStyle = "#364fc7"; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(sx + 1.5, top + 1.5, w - 3, bot - top - 3, 6); ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⬆⬇", (sx + ex) / 2, (top + bot) / 2 + 2);
+}
+// 땅 표면을 따라 선 긋기 (얼음·늪 그릴 때)
+function surfPath(x0, x1, off) {
+  ctx.beginPath(); let first = true;
+  for (let x = x0; x <= x1 + 0.01; x += 0.25) { const hgt = hAt(level, Math.min(x, x1)); if (hgt == null) continue; const X = WX(x), Y = WY(hgt) + off; if (first) { ctx.moveTo(X, Y); first = false; } else ctx.lineTo(X, Y); }
+}
+function drawZones(x0, x1, t) {
+  for (const z of level.zones) {
+    if (z.x1 < x0 || z.x0 > x1) continue;
+    const mid = (z.x0 + z.x1) / 2, gy = hAt(level, mid) ?? 0;
+    if (z.k === "pad") {        // 가속 발판
+      const sx = WX(z.x0), ex = WX(z.x1), y = WY(gy);
+      ctx.fillStyle = "#ffd43b"; rr(sx, y - 6, ex - sx, 10, 4);
+      ctx.strokeStyle = "#e67700"; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(sx, y - 6, ex - sx, 10, 4); ctx.stroke();
+      ctx.strokeStyle = "#f76707"; ctx.lineWidth = 3;
+      for (let i = 0; i < 4; i++) { const xx = sx + ((i * (ex - sx)) / 4 + t * 60) % (ex - sx); ctx.beginPath(); ctx.moveTo(xx, y - 4); ctx.lineTo(xx + 6, y - 1); ctx.lineTo(xx, y + 2); ctx.stroke(); }
+      ctx.globalAlpha = 0.25 + 0.15 * Math.sin(t * 8); ctx.fillStyle = "#ffd43b"; ctx.fillRect(sx, y - 40, ex - sx, 34); ctx.globalAlpha = 1;
+    } else if (z.k === "tramp") {   // 트램펄린
+      const sx = WX(z.x0), ex = WX(z.x1), y = WY(gy), sq = Math.max(0, Math.sin(t * 6)) * 3;
+      ctx.strokeStyle = "#495057"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(sx + 4, y); ctx.lineTo(sx + 8, y - 14); ctx.moveTo(ex - 4, y); ctx.lineTo(ex - 8, y - 14); ctx.stroke();
+      ctx.fillStyle = "#cc5de8"; rr(sx, y - 20 + sq, ex - sx, 8, 4);
+      ctx.fillStyle = "#fff"; for (let xx = sx + 6; xx < ex - 6; xx += 12) ctx.fillRect(xx, y - 19 + sq, 5, 6);
+    } else if (z.k === "ice") {
+      ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(165,216,255,0.95)"; ctx.lineWidth = 16; surfPath(z.x0, z.x1, 6); ctx.stroke();
+      ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 3; surfPath(z.x0, z.x1, 1); ctx.stroke();
+      ctx.fillStyle = "#fff";
+      for (let i = 0; i < (z.x1 - z.x0) * 1.2; i++) { const x = z.x0 + hh(i + z.x0) * (z.x1 - z.x0), hgt = hAt(level, x); if (hgt == null) continue; ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 4 + i); circ(WX(x), WY(hgt) + 6, 2); }
+      ctx.globalAlpha = 1; ctx.lineCap = "butt";
+    } else if (z.k === "mud") {
+      ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.strokeStyle = "#7b4a2e"; ctx.lineWidth = 20; surfPath(z.x0, z.x1, 4); ctx.stroke();
+      ctx.strokeStyle = "#9c6644"; ctx.lineWidth = 4; surfPath(z.x0, z.x1, -4); ctx.stroke();
+      ctx.fillStyle = "#9c6644";
+      for (let i = 0; i < (z.x1 - z.x0); i++) { const ph = (t * 0.8 + hh(i * 3 + z.x0)) % 1, x = z.x0 + hh(i + z.x0 * 2) * (z.x1 - z.x0), hgt = hAt(level, x); if (hgt == null) continue; ctx.globalAlpha = 1 - ph; circ(WX(x), WY(hgt) - 4 - ph * 10, 3 + ph * 4); }
+      ctx.globalAlpha = 1; ctx.lineCap = "butt";
+    } else if (z.k === "wind") {
+      const dir = Math.sign(z.v), sx = WX(z.x0), ex = WX(z.x1);
+      ctx.strokeStyle = "rgba(255,255,255,0.75)"; ctx.lineWidth = 3; ctx.lineCap = "round";
+      for (let i = 0; i < 16; i++) {
+        const span = ex - sx, p = (((hh(i) * span + dir * t * 260) % span) + span) % span, x = sx + p;
+        const hgt = hAt(level, z.x0 + p / B) ?? gy, y = WY(hgt) - 20 - hh(i + 3) * B * 4;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dir * 34, y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dir * 8, y - 5); ctx.moveTo(x, y); ctx.lineTo(x - dir * 8, y + 5); ctx.stroke();
+      }
+      ctx.lineCap = "butt";
+    }
+  }
+}
+// 아이템 상자 (?)
+function drawItems(x0, x1, t) {
+  const now = performance.now();
+  for (const it of level.items) {
+    if (it.x < x0 || it.x > x1) continue;
+    const gone = me && me.picked[it.id] > now;
+    const x = WX(it.x), y = WY(it.y + Math.sin(t * 3 + it.id) * 0.15), s = B * 0.85;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(t * 2 + it.id) * 0.15); ctx.globalAlpha = gone ? 0.2 : 1;
+    const gr = ctx.createLinearGradient(-s / 2, -s / 2, s / 2, s / 2);
+    gr.addColorStop(0, "#ff8787"); gr.addColorStop(0.33, "#ffd43b"); gr.addColorStop(0.66, "#69db7c"); gr.addColorStop(1, "#74c0fc");
+    ctx.fillStyle = gr; rr(-s / 2, -s / 2, s, s, 7);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(-s / 2, -s / 2, s, s, 7); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "bold 22px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,0.35)";
+    ctx.strokeText("?", 0, 1); ctx.fillText("?", 0, 1);
+    ctx.restore();
+  }
+}
+// 바퀴 위에 상태 표시 (부스터·느려짐·얼음·방패)
+function drawStatus(sx, sy, R, e, alpha) {
+  if (!e) return;
+  const t = performance.now() / 1000, k = R * B;
+  ctx.save(); ctx.globalAlpha = alpha;
+  if (e & 8) { ctx.strokeStyle = "rgba(102,217,232,0.9)"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(sx, sy, k + 10 + Math.sin(t * 5) * 2, 0, Math.PI * 2); ctx.stroke(); ctx.fillStyle = "rgba(102,217,232,0.12)"; circ(sx, sy, k + 10); }
+  if (e & 4) { ctx.fillStyle = "rgba(165,216,255,0.6)"; rr(sx - k - 8, sy - k - 8, (k + 8) * 2, (k + 8) * 2, 10); ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(sx - k - 8, sy - k - 8, (k + 8) * 2, (k + 8) * 2, 10); ctx.stroke(); }
+  if (e & 2) { ctx.font = "22px sans-serif"; ctx.textAlign = "center"; ctx.fillText("⚡", sx + k * 0.6, sy - k - 14 + Math.sin(t * 10) * 3); }
+  if (e & 1) { ctx.fillStyle = "#ff922b"; for (let i = 0; i < 3; i++) { const l = 14 + Math.random() * 14; ctx.beginPath(); ctx.moveTo(sx - k * 0.6, sy - 8 + i * 8); ctx.lineTo(sx - k * 0.6 - l, sy - 4 + i * 8); ctx.lineTo(sx - k * 0.6, sy + i * 8); ctx.fill(); } }
+  ctx.restore();
+}
 function drawBlock(o) {
   const th = themeAt(o.x0), sx = WX(o.x0), ex = WX(o.x1), top = WY(o.y1), bot = WY(o.y0), w = ex - sx, h = bot - top;
   if (th.block === "ice") {
@@ -1162,6 +1366,9 @@ function drawLevel() {
   for (const o of list) if (o.k === "g") drawGround(o);
   for (const o of list) if (o.k === "b") drawBlock(o);
   for (const o of list) if (o.k === "c") drawCave(o);
+  for (const o of list) if (o.k === "m") drawMover(o);
+  drawZones(x0, x1, t);
+  drawItems(x0, x1, t);
   // 테마 입구 표지판
   for (const m of level.marks) {
     if (m.x < x0 - 3 || m.x > x1) continue;
@@ -1242,18 +1449,21 @@ function draw(dt) {
   camX = lerp(camX, f.x - 9, Math.min(1, dt * 8));
   if (Math.abs(camX - (f.x - 9)) > 20) camX = f.x - 9;
   camY = lerp(camY, Math.max(-1, f.y - 3), Math.min(1, dt * 4));
+  level.time = Math.max(0, t);
   const T = drawSky(camX + 13); drawWater(T); drawLevel();
   for (const p of parts) {
     const o = others[p.id]; if (!o || !o.alive || o.fin) continue;
     if (o.rx < camX - 4 || o.rx > camX + CW / B + 4) continue;
     const isW = (!me || me.fin) && p.id === watchId;
     drawWheel(ctx, o.pts, WX(o.rx), WY(o.ry), o.ra, B, colOf(o.col), isW ? 0.95 : 0.45);
+    drawStatus(WX(o.rx), WY(o.ry), shapeInfo(o.pts).R, o.e, isW ? 0.95 : 0.6);
     tag(o.name, WX(o.rx), WY(o.ry) - 26, isW ? "#4dabf7" : "rgba(255,255,255,0.85)", "#222");
     const bb = bubbles[p.id]; if (bb && performance.now() - bb.at < 4000) drawBubble(bb, WX(o.rx), WY(o.ry) - 38);
   }
   if (me && me.alive && !me.fin) {
     const P = me.P;
     drawWheel(ctx, P.pts, WX(P.x), WY(P.y), P.a, B, colOf(scores[myId].col), 1);
+    drawStatus(WX(P.x), WY(P.y), P.R, myFx(), 1);
     tag(myName, WX(P.x), WY(P.y) - 26, "#ffd43b", "#222");
     const bb = bubbles[myId]; if (bb && performance.now() - bb.at < 4000) drawBubble(bb, WX(P.x), WY(P.y) - 38);
   }
@@ -1286,11 +1496,19 @@ function drawHUD(t) {
     ctx.globalAlpha = 1;
   });
   const big = (txt, color, y = CH / 2 - 60, size = 90) => { ctx.font = `bold ${size}px sans-serif`; ctx.lineWidth = 10; ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.fillStyle = color; ctx.textAlign = "center"; ctx.strokeText(txt, CW / 2, y); ctx.fillText(txt, CW / 2, y); };
-  if (t < 0) { big(String(Math.ceil(-t)), "#ffd43b"); if (me) big("지금 바퀴를 바꿔 둬도 돼요!", "#fff", CH / 2 + 10, 22); }
+  if (t < 0) { big(String(Math.ceil(-t)), "#ffd43b"); if (me) big("지금 바퀴를 바꿔 둬도 돼요! · Space 점프 · E 아이템", "#fff", CH / 2 + 10, 22); }
   else if (t < 0.8 && me) big("출발!", "#51cf66");
   if (me && me.fin) big("🏁 완주!", "#ffd43b", 120, 54);
   if (me && !me.fin && me.alive && me.stuck && t > 0) big("🖍️ 막혔다면 모양을 바꿔 봐!", "#fff", 110, 26);
-  if (me && !me.fin) { ctx.font = "12px sans-serif"; ctx.textAlign = "right"; ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillText("R: 체크포인트로", CW - 12, CH - 12); }
+  if (me && !me.fin) {
+    ctx.font = "12px sans-serif"; ctx.textAlign = "right"; ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillText("Space 점프 · E 아이템 · R 체크포인트로", CW - 12, CH - 12);
+    // 아이템 칸
+    ctx.fillStyle = me.item ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.55)"; ctx.strokeStyle = me.item ? "#f59f00" : "rgba(0,0,0,0.25)"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(14, 12, 64, 64, 12); ctx.fill(); ctx.stroke();
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    if (me.item) { ctx.font = "34px sans-serif"; ctx.fillStyle = "#222"; ctx.fillText(ITEMS[me.item], 46, 42); ctx.font = "bold 12px sans-serif"; ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.lineWidth = 3; ctx.strokeText("E 사용", 46, 88); ctx.fillText("E 사용", 46, 88); }
+    else { ctx.font = "bold 26px sans-serif"; ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillText("?", 46, 44); }
+  }
   if ((!me || me.fin) && watchId && scores[watchId]) {
     ctx.font = "bold 16px sans-serif"; ctx.textAlign = "center"; const w = `👀 ${scores[watchId].name} 보는 중 (← → 로 바꾸기)`;
     ctx.fillStyle = "rgba(0,0,0,0.5)"; const tw = ctx.measureText(w).width + 24; ctx.fillRect(CW / 2 - tw / 2, CH - 40, tw, 28);
