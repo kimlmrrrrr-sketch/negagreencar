@@ -130,8 +130,9 @@
           <button id="startBtn" class="green">▶ 게임 시작</button>
         </div>
         <div class="keys">🖍️ <b>왼쪽 아래 칸에 한 번에 쭉 그리면</b> 그 모양이 바로 바퀴가 돼서 빙글빙글 돌아요. 달리는 중에도 언제든 다시 그릴 수 있어요!<br>
-          ⚪ 동그라미 = 평지에서 빠름 · 📏 긴 막대·별 = 높은 벽을 기어오름 · 🔵 크게 = 구멍·징검다리를 건넘 · 🔹 작게 = 낮은 굴 통과<br>
-          ⬆️ <b>Space · ↑ · W</b> 점프 · 🎁 물음표 상자를 먹고 <b>E</b> 또는 <b>Shift</b> 로 아이템 사용 (뒤처질수록 좋은 아이템!)<br>
+          ⚪ 동그라미 = 평지에서 빠름 · ⭐ 큰 별·📏 긴 막대 = 🧱 높은 벽 · 🔵 큰 동그라미 = 🌊 구멍·징검다리 · 🔹 작은 동그라미 = 🕳️ 낮은 굴<br>
+          ❗ 장애물은 <b>모양을 바꿔야만</b> 넘을 수 있어요! 표지판을 보고 미리 그려 두세요<br>
+          🎁 물음표 상자를 먹고 <b>E</b> 또는 <b>Shift</b> 로 아이템 사용 (뒤처질수록 좋은 아이템!)<br>
           🚀 부스터 · 🛡️ 방패 · ⚡ 번개(앞사람 전부 느리게) · 🧊 얼음(1등 얼리기) · 🖍️ 낙서 폭탄(남들 바퀴를 엉망 낙서로!)<br>
           🌊 물에 빠지면 체크포인트부터 · <b>R</b> 체크포인트로 돌아가기 · <b>Enter</b> 채팅 · 완주 뒤 <b>← →</b> 로 볼 친구 바꾸기</div>
       </div>
@@ -236,8 +237,6 @@ function contactGround(P, L, rx, ry, rad, spin, mu) {
   if (i + 2 < L.h.length && L.h[i + 2] !== L.h[i + 2]) { const d = xr - px + rad; if (d < pen) { pen = d; nx = 1; ny = 0; } }
   hit(P, rx, ry, nx, ny, pen, spin, mu);
 }
-// 점프: 땅에 닿은 지 0.12초 안이면 뛸 수 있어요
-function tryJump(P) { if (P.gT < 0.12) { P.vy = Math.max(P.vy, 0) + 11.5; P.gT = 1; return true; } return false; }
 // 1/120초 한 번 움직이기. 결과: 0 = 계속, 1 = 물에 빠짐, 2 = 결승
 function pStep(P, L) {
   P.ground = false; P.gT += PH.DT; if (P.trT > 0) P.trT -= PH.DT;
@@ -279,11 +278,13 @@ function tryFit(P, L, sh) {
 }
 
 // 난이도별 설정 (hill = 언덕 높이, steep = 언덕 길이÷높이: 작을수록 가파름)
+// 장애물은 "모양을 바꿔야만" 넘을 수 있게 맞춰 둠 (기본 동그라미로는 못 넘어요)
+//  벽(wall) 약 2.6 → 큰 별·긴 막대만 / 구멍(pit) 2.8~3.1 → 큰 모양만 / 굴(tun) 1.9 이하 → 작은 동그라미만 (봇으로 검사함)
 const DIFFS = [
-  { roll: [0.3, 0.7], hill: [1.5, 2.6], steep: [4.8, 6.5], wall: [1.0, 1.7], pit: [1.2, 2.0], tun: 2.7, bump: 0.3, wind: [3, 4.5], w: { roll: 3, hill: 3, climb: 2, descend: 2, cliff: 2, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 2, islands: 1, pad: 2, tramp: 2, ice: 1, mud: 1, wind: 1, movers: 1 } },
-  { roll: [0.5, 1.1], hill: [2.0, 3.6], steep: [3.5, 5.0], wall: [1.4, 2.3], pit: [1.6, 2.7], tun: 2.3, bump: 0.4, wind: [4, 5.5], w: { roll: 2, hill: 3, climb: 2, descend: 2, cliff: 3, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 2, pad: 2, tramp: 2, ice: 2, mud: 2, wind: 2, movers: 2 } },
-  { roll: [0.7, 1.5], hill: [2.5, 4.5], steep: [2.7, 3.8], wall: [1.9, 2.8], pit: [2.1, 3.2], tun: 2.0, bump: 0.5, wind: [5, 6.5], w: { roll: 1, hill: 3, climb: 1, descend: 1, cliff: 3, drop: 1, crate: 2, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 3, pad: 1, tramp: 2, ice: 2, mud: 2, wind: 2, movers: 3 } },
-  { roll: [0.9, 1.8], hill: [3.0, 5.0], steep: [2.3, 3.0], wall: [2.4, 3.1], pit: [2.3, 3.1], tun: 1.8, bump: 0.6, wind: [6, 8], w: { roll: 1, hill: 3, climb: 1, descend: 1, cliff: 3, drop: 1, crate: 3, pit: 3, ramp: 2, bumps: 2, tunnel: 3, islands: 3, pad: 1, tramp: 2, ice: 2, mud: 2, wind: 3, movers: 3 } },
+  { roll: [0.3, 0.7], hill: [1.5, 2.6], steep: [4.8, 6.5], wall: [2.58, 2.62], pit: [2.8, 2.9], isl: [2.8, 2.9], tun: 1.9, bump: 0.3, wind: [3, 4.5], w: { roll: 3, hill: 2, climb: 2, descend: 2, drop: 1, bumps: 1, cliff: 2, crate: 2, pit: 3, tunnel: 3, islands: 1, pad: 2, ice: 1, mud: 1, wind: 1 } },
+  { roll: [0.5, 1.1], hill: [2.0, 3.4], steep: [4.0, 5.5], wall: [2.58, 2.62], pit: [2.8, 3.0], isl: [2.8, 3.0], tun: 1.8, bump: 0.4, wind: [4, 5.5], w: { roll: 2, hill: 2, climb: 1, descend: 1, drop: 1, bumps: 1, cliff: 3, crate: 2, pit: 3, tunnel: 3, islands: 2, pad: 1, ice: 1, mud: 1, wind: 1 } },
+  { roll: [0.7, 1.5], hill: [2.5, 4.0], steep: [3.4, 4.5], wall: [2.58, 2.62], pit: [2.9, 3.1], isl: [2.9, 3.0], tun: 1.7, bump: 0.5, wind: [5, 6.5], w: { roll: 1, hill: 2, climb: 1, descend: 1, drop: 1, bumps: 1, cliff: 3, crate: 3, pit: 3, tunnel: 3, islands: 2, pad: 1, ice: 1, mud: 1, wind: 1 } },
+  { roll: [0.9, 1.8], hill: [3.0, 4.5], steep: [3.2, 4.0], wall: [2.58, 2.62], pit: [3.0, 3.1], isl: [2.9, 3.1], tun: 1.6, bump: 0.6, wind: [6, 8], w: { roll: 1, hill: 1, climb: 1, descend: 1, drop: 1, bumps: 1, cliff: 3, crate: 3, pit: 3, tunnel: 3, islands: 3, pad: 1, ice: 1, mud: 1, wind: 1 } },
 ];
 const LENS = [230, 400, 580];
 const HMIN = 0.4, HMAX = 11;
@@ -327,7 +328,6 @@ function genLevel(seed, di, li) {
       add(m * rf(5, 8), (t, g) => g + dir * A * Math.sin(Math.PI * m * t) ** 2);
     } else if (type === "hill") {
       const Hh = Math.min(rf(D.hill[0], D.hill[1]), HMAX - gh - 0.5), len = Math.max(4, Hh * rf(D.steep[0], D.steep[1]));
-      if ((Hh * Math.PI) / len > 0.85) sign("hill");
       flat(2); add(len, (t, g) => g + Hh * Math.sin(Math.PI * t) ** 2); flat(2);
     } else if (type === "climb" || type === "descend") {
       const Hh = type === "climb" ? Math.min(rf(1.5, 3.5), HMAX - gh - 0.5) : -Math.min(rf(1.5, 3.5), gh - HMIN - 0.3);
@@ -346,24 +346,17 @@ function genLevel(seed, di, li) {
       flat(bw + 6);
     } else if (type === "pit") {
       sign("pit"); flat(5); hole(rf(D.pit[0], D.pit[1])); land(5);
-    } else if (type === "ramp") {
-      sign("ramp"); { const x = xNow(); flat(4); if (rng() < 0.6) L.zones.push({ x0: x + 0.5, x1: x + 3, k: "pad" }); }
-      const g0 = gh; add(5, (t, g) => g + 1.3 * t * t);
-      hole(rf(D.pit[0], D.pit[1])); gh = g0; land(6);
     } else if (type === "bumps") {
       const n = ri(4, 7), A = rf(0.2, D.bump), per = rf(1.4, 2.2);
       add(per * n, (t, g) => g + A * Math.abs(Math.sin(Math.PI * n * t)));
     } else if (type === "tunnel") {
       sign("tunnel"); flat(4);
       const x = xNow(), len = ri(10, 15), g0 = gh;
-      add(len, (t, g) => g + 0.3 * Math.sin(Math.PI * 2 * t));
-      L.rects.push({ x0: x, x1: x + len, y0: g0 + 0.3 + D.tun, y1: g0 + 45, k: "c" });
+      flat(len);
+      L.rects.push({ x0: x, x1: x + len, y0: g0 + D.tun, y1: g0 + 45, k: "c" });
       flat(4);
     } else if (type === "pad") {
       flat(3); const x = xNow(); flat(2.5); L.zones.push({ x0: x, x1: x + 2.5, k: "pad" }); flat(7);
-    } else if (type === "tramp") {
-      sign("tramp"); flat(4); const x = xNow(); flat(2); L.zones.push({ x0: x + 0.2, x1: x + 1.8, k: "tramp" }); flat(2.5);
-      const bx = xNow(), Hh = Math.min(D.wall[1] * 1.15, 3.1); L.rects.push({ x0: bx, x1: bx + 1.5, y0: gh - 0.5, y1: gh + Hh, k: "b" }); flat(8);
     } else if (type === "ice") {
       sign("ice"); const m = ri(2, 3), A = rf(0.2, 0.5), x = xNow();
       add(m * rf(5, 7), (t, g) => g + A * Math.sin(Math.PI * m * t) ** 2); L.zones.push({ x0: x, x1: xNow(), k: "ice" }); flat(1);
@@ -373,17 +366,11 @@ function genLevel(seed, di, li) {
       const dir = rng() < 0.6 ? -1 : 1, v = dir * rf(D.wind[0], D.wind[1]), A = rf(0.2, 0.6), x = xNow();
       sign(dir < 0 ? "windB" : "windF");
       add(rf(14, 20), (t, g) => g + A * Math.sin(Math.PI * 2 * t) ** 2); L.zones.push({ x0: x, x1: xNow(), k: "wind", v }); flat(1);
-    } else if (type === "movers") {
-      sign("movers"); flat(5);
-      const n = ri(2, 3); let x = xNow();
-      for (let i = 0; i < n; i++) { const gap = rf(D.pit[0] * 0.6, D.pit[1] * 0.7), sw = rf(2, 2.6); L.rects.push({ x0: x + gap, x1: x + gap + sw, y0: gh - 0.8, y1: gh, k: "m", amp: rf(0.7, 1.2), sp: rf(1.5, 2.3), ph: rng() * 6 }); x += gap + sw; }
-      x += rf(D.pit[0] * 0.6, D.pit[1] * 0.7);
-      hole(x - xNow() - PH.DX); land(5);
     } else if (type === "islands") {
       sign("stones"); flat(5);
       const n = ri(2, 3); let x = xNow(), holeLen = 0;
-      for (let i = 0; i < n; i++) { const gap = rf(D.pit[0] * 0.7, D.pit[1] * 0.75), sw = rf(1.6, 2.6); L.rects.push({ x0: x + gap, x1: x + gap + sw, y0: gh - 1.2, y1: gh, k: "g" }); x += gap + sw; }
-      x += rf(D.pit[0] * 0.7, D.pit[1] * 0.75);
+      for (let i = 0; i < n; i++) { const gap = rf(D.isl[0], D.isl[1]), sw = rf(1.6, 2.2); L.rects.push({ x0: x + gap, x1: x + gap + sw, y0: gh - 1.2, y1: gh, k: "g" }); x += gap + sw; }
+      x += rf(D.isl[0], D.isl[1]);
       hole(x - xNow() - PH.DX); land(5);
     }
   }
@@ -408,7 +395,7 @@ const COLORS = [
 ];
 const COL_MAP = Object.fromEntries(COLORS.map((c) => [c.id, c.c]));
 const colOf = (id) => COL_MAP[id] || COLORS[0].c;
-const SIGN_TXT = { wall: "🧱 높은 벽! 다리를 길게", pit: "🌊 구멍! 크게 그리거나 점프", tunnel: "🕳️ 낮은 굴! 작게 그려", stones: "🪨 징검다리! 크게", hill: "⛰️ 급경사! 별·막대로", ramp: "🚀 점프대! 빠르게 날아!",
+const SIGN_TXT = { wall: "🧱 높은 벽! 큰 별·긴 막대로", pit: "🌊 큰 구멍! 큰 동그라미로", tunnel: "🕳️ 낮은 굴! 작은 동그라미로", stones: "🪨 징검다리! 큰 동그라미로", hill: "⛰️ 급경사! 별·막대로", ramp: "🚀 점프대! 빠르게 날아!",
   tramp: "🟣 트램펄린! 높이 튕겨", ice: "🧊 얼음! 미끄러워", mud: "🍫 끈적 늪! 느려져", windB: "💨 맞바람! 밀려나", windF: "💨 뒷바람! 쌩쌩", movers: "⬆️ 움직이는 발판! 타이밍" };
 const ITEMS = { boost: "🚀", shield: "🛡️", bolt: "⚡", ice: "🧊", scribble: "🖍️" };
 const ITEM_NAME = { boost: "부스터", shield: "방패", bolt: "번개", ice: "얼음", scribble: "낙서 폭탄" };
@@ -582,7 +569,7 @@ function startGame(m) {
     if (p.id !== myId) others[p.id] = { x: level.start, y: y0 + info.R + 0.1, rx: level.start, ry: y0 + info.R + 0.1, a: 0, ra: 0, w: info.w, recv: performance.now(), alive: true, fin: scores[p.id].fin, name: p.name, col: scores[p.id].col, pts: sh };
   });
   const mine = m.ago == null && parts.some((p) => p.id === myId);
-  me = mine ? { P: newCar(level.start, hAt(level, level.start) + myShape.R + 0.1, myShape), alive: true, deadAt: 0, deaths: 0, fin: false, acc: 0, best: level.start, lastSend: 0, lastShape: 0, cpi: -1, ti: 0, item: null, shield: false, boostT: 0, slowT: 0, frozenT: 0, picked: {}, jumpAt: 0, chkX: level.start, chkT: 0, stuck: 0 } : null;
+  me = mine ? { P: newCar(level.start, hAt(level, level.start) + myShape.R + 0.1, myShape), alive: true, deadAt: 0, deaths: 0, fin: false, acc: 0, best: level.start, lastSend: 0, lastShape: 0, cpi: -1, ti: 0, item: null, shield: false, boostT: 0, slowT: 0, frozenT: 0, picked: {}, chkX: level.start, chkT: 0, stuck: 0 } : null;
   $("result").classList.add("hidden");
   if (document.activeElement) document.activeElement.blur();
   renderPlayers(); renderLobbyBar();
@@ -746,7 +733,7 @@ addEventListener("keydown", (e) => {
   if (tag === "INPUT" || tag === "TEXTAREA") return;
   if (!net) return;
   if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("chatInput").focus(); return; }
-  if ((e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") && phase === "play") { e.preventDefault(); if (me && !e.repeat) me.jumpAt = performance.now(); return; }
+  if (e.code === "Space" && phase === "play") { e.preventDefault(); return; }
   if ((e.code === "KeyE" || e.code === "ShiftLeft" || e.code === "ShiftRight") && !e.repeat && phase === "play" && me && !me.fin && me.alive && gt() >= 0) { e.preventDefault(); useItem(); return; }
   if (e.code === "KeyR" && !e.repeat && phase === "play" && me && !me.fin && me.alive && gt() >= 0) { e.preventDefault(); me.deathX = me.P.x; respawn(); toast("🚩 체크포인트로!"); return; }
   if ((e.code === "ArrowLeft" || e.code === "ArrowRight") && phase === "play" && (!me || me.fin)) { e.preventDefault(); switchWatch(e.code === "ArrowLeft" ? -1 : 1); }
@@ -834,7 +821,6 @@ function updateMe(dt) {
   me.acc += Math.min(dt, 0.05);
   while (me.acc >= PH.DT) {
     me.acc -= PH.DT;
-    if (me.jumpAt && now - me.jumpAt < 150 && tryJump(P)) { me.jumpAt = 0; for (let i = 0; i < 6; i++) particles.push({ x: P.x + (Math.random() - 0.5) * P.R, y: P.y - P.R, vx: (Math.random() - 0.5) * 3, vy: 1, life: 0.35, max: 0.35, s: 0.15, color: "rgba(255,255,255,0.8)" }); }
     const r = pStep(P, level);
     if (r === 1) { die(); return; }
     if (r === 2) { finish(); return; }
@@ -1496,12 +1482,12 @@ function drawHUD(t) {
     ctx.globalAlpha = 1;
   });
   const big = (txt, color, y = CH / 2 - 60, size = 90) => { ctx.font = `bold ${size}px sans-serif`; ctx.lineWidth = 10; ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.fillStyle = color; ctx.textAlign = "center"; ctx.strokeText(txt, CW / 2, y); ctx.fillText(txt, CW / 2, y); };
-  if (t < 0) { big(String(Math.ceil(-t)), "#ffd43b"); if (me) big("지금 바퀴를 바꿔 둬도 돼요! · Space 점프 · E 아이템", "#fff", CH / 2 + 10, 22); }
+  if (t < 0) { big(String(Math.ceil(-t)), "#ffd43b"); if (me) big("지금 바퀴를 바꿔 둬도 돼요! · E 아이템", "#fff", CH / 2 + 10, 22); }
   else if (t < 0.8 && me) big("출발!", "#51cf66");
   if (me && me.fin) big("🏁 완주!", "#ffd43b", 120, 54);
   if (me && !me.fin && me.alive && me.stuck && t > 0) big("🖍️ 막혔다면 모양을 바꿔 봐!", "#fff", 110, 26);
   if (me && !me.fin) {
-    ctx.font = "12px sans-serif"; ctx.textAlign = "right"; ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillText("Space 점프 · E 아이템 · R 체크포인트로", CW - 12, CH - 12);
+    ctx.font = "12px sans-serif"; ctx.textAlign = "right"; ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillText("E 아이템 · R 체크포인트로", CW - 12, CH - 12);
     // 아이템 칸
     ctx.fillStyle = me.item ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.55)"; ctx.strokeStyle = me.item ? "#f59f00" : "rgba(0,0,0,0.25)"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.roundRect(14, 12, 64, 64, 12); ctx.fill(); ctx.stroke();
